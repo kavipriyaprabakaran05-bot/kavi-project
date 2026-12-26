@@ -81,7 +81,7 @@ export default function AuthScreen({ onAuthenticated, onRequireOtp }) {
       <div className="text-center mb-3">
         <div className="d-inline-flex align-items-center gap-2 mb-1">
           <span className="kb-brand-dot" aria-hidden="true" />
-          <span className="fw-bold fs-4">Krikbuzz Live</span>
+          <span className="kb-brand-title fs-3">Krikbuzz Live</span>
         </div>
         <p className="text-secondary small mb-0">
           Real-time cricket scores, predictions &amp; AI insights

@@ -90,8 +90,8 @@ async def is_abusive_message(text: str, settings, llm_fn=generate_text) -> bool:
         prompt,
         settings,
         system="You are a strict chat moderator. Reply JSON only.",
-        timeout=2.5,
-        max_tokens=20,
+        timeout=3.0,
+        max_tokens=100,
     )
     if not raw:
         return False

@@ -126,8 +126,8 @@ async def generate_commentary(ball: dict, settings, llm_fn=generate_text) -> tup
         prompt,
         settings,
         system="You are a concise cricket commentator. Never invent stats or numbers.",
-        timeout=3.5,
-        max_tokens=50,
+        timeout=4.0,
+        max_tokens=140,
     )
 
     source = "template"
@@ -228,8 +228,8 @@ async def classify_intent(
         prompt,
         settings,
         system="Return strict JSON only: {\"intent\":\"...\",\"player\":null}.",
-        timeout=3.0,
-        max_tokens=40,
+        timeout=4.0,
+        max_tokens=120,
     )
     if raw:
         match = re.search(r"\{.*\}", raw, re.DOTALL)

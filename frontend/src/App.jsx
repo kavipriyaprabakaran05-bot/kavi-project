@@ -121,7 +121,7 @@ export default function App() {
         <div className="container d-flex justify-content-between align-items-center gap-2">
           <div className="d-flex align-items-center gap-2">
             <span className="kb-brand-dot" aria-hidden="true" />
-            <span className="fw-bold fs-5">Krikbuzz Live</span>
+            <span className="kb-brand-title fs-5">Krikbuzz Live</span>
           </div>
           <div className="d-flex align-items-center gap-2">
             <span className="badge text-bg-warning text-uppercase">{user.role}</span>

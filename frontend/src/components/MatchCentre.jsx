@@ -364,7 +364,7 @@ export default function MatchCentre({ user, token }) {
               )}
             </div>
             {match.result && (
-              <div className="mt-2 badge text-bg-warning text-dark fs-6">
+              <div className="mt-2 badge text-bg-warning fs-6">
                 {match.result}
               </div>
             )}
@@ -461,7 +461,7 @@ export default function MatchCentre({ user, token }) {
               ))
             )}
           </div>
-          <span className="small text-secondary">Seq #{match.last_seq}</span>
+          <span className="small text-secondary kb-mono">Seq #{match.last_seq}</span>
         </div>
       </section>
 

@@ -16,13 +16,13 @@ def _resolve_provider_and_key(settings: Settings) -> tuple[str | None, str | Non
         return ("gemini", key, model) if key else (None, None, model)
     if provider == "groq":
         key = settings.llm_api_key
-        model = settings.llm_model or "llama-3.1-8b-instant"
+        model = settings.llm_model or "openai/gpt-oss-20b"
         return ("groq", key, model) if key else (None, None, model)
     # Fallback: use whichever key exists.
     if settings.gemini_api_key:
         return ("gemini", settings.gemini_api_key, settings.llm_model or "gemini-2.0-flash")
     if settings.llm_api_key:
-        return ("groq", settings.llm_api_key, settings.llm_model or "llama-3.1-8b-instant")
+        return ("groq", settings.llm_api_key, settings.llm_model or "openai/gpt-oss-20b")
     return (None, None, "")
 
 
