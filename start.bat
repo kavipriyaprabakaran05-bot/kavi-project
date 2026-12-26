@@ -34,6 +34,7 @@ set "API_PORT=8000"
 set "JWT_SECRET="
 set "ADMIN_EMAIL="
 set "ADMIN_PASSWORD="
+set "RESEND_API_KEY="
 set "BREVO_API_KEY="
 set "BREVO_SENDER_EMAIL="
 
@@ -45,6 +46,7 @@ for /f "usebackq tokens=1,* delims==" %%A in ("%ROOT%\.env") do (
     if /I "!KEY!"=="JWT_SECRET" set "JWT_SECRET=!VAL!"
     if /I "!KEY!"=="ADMIN_EMAIL" set "ADMIN_EMAIL=!VAL!"
     if /I "!KEY!"=="ADMIN_PASSWORD" set "ADMIN_PASSWORD=!VAL!"
+    if /I "!KEY!"=="RESEND_API_KEY" set "RESEND_API_KEY=!VAL!"
     if /I "!KEY!"=="BREVO_API_KEY" set "BREVO_API_KEY=!VAL!"
     if /I "!KEY!"=="BREVO_SENDER_EMAIL" set "BREVO_SENDER_EMAIL=!VAL!"
 )
@@ -77,8 +79,9 @@ if "!JWT_SECRET!"=="" (
 :: Warn about optional/phase-specific missing keys (do not block startup)
 if "!ADMIN_EMAIL!"=="" echo [WARN] ADMIN_EMAIL is not set in .env - no admin account will be seeded.
 if "!ADMIN_PASSWORD!"=="" echo [WARN] ADMIN_PASSWORD is not set in .env - no admin account will be seeded.
-if "!BREVO_API_KEY!"=="" echo [WARN] BREVO_API_KEY is not set in .env - OTP signup emails will return 503.
-if "!BREVO_SENDER_EMAIL!"=="" echo [WARN] BREVO_SENDER_EMAIL is not set in .env - OTP signup emails will return 503.
+if "!RESEND_API_KEY!"=="" if "!BREVO_API_KEY!"=="" echo [WARN] Neither RESEND_API_KEY nor BREVO_API_KEY is set - OTP emails will return 503.
+if defined RESEND_API_KEY echo       Email OTP provider: Resend HTTPS API
+if not defined RESEND_API_KEY if defined BREVO_API_KEY echo       Email OTP provider: Brevo HTTPS API
 
 :: 3. Database startup (Atlas cloud vs local mongod)
 echo.

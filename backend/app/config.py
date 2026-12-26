@@ -21,6 +21,8 @@ class Settings:
     brevo_api_key: str
     brevo_sender_email: str
     brevo_sender_name: str
+    resend_api_key: str
+    resend_sender_email: str
     cors_origins: list[str]
     static_dir: str
 
@@ -39,6 +41,9 @@ def load_settings() -> Settings:
         brevo_api_key=os.getenv("BREVO_API_KEY", "").strip(),
         brevo_sender_email=os.getenv("BREVO_SENDER_EMAIL", "").strip(),
         brevo_sender_name=os.getenv("BREVO_SENDER_NAME", "Krikbuzz Live").strip() or "Krikbuzz Live",
+        resend_api_key=os.getenv("RESEND_API_KEY", "").strip(),
+        resend_sender_email=os.getenv("RESEND_SENDER_EMAIL", "Krikbuzz Live <onboarding@resend.dev>").strip()
+        or "Krikbuzz Live <onboarding@resend.dev>",
         cors_origins=origins,
         static_dir=os.getenv("STATIC_DIR", "").strip(),
     )

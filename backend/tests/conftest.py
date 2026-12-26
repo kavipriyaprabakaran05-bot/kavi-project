@@ -140,6 +140,8 @@ def test_settings():
         brevo_api_key="test-brevo-key",
         brevo_sender_email="noreply@krikbuzz.test",
         brevo_sender_name="Krikbuzz Live",
+        resend_api_key="",
+        resend_sender_email="Krikbuzz Live <onboarding@resend.dev>",
         cors_origins=[],
         static_dir="",
     )

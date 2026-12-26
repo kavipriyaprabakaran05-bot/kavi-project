@@ -320,3 +320,58 @@ async def test_missing_brevo_config_returns_503(test_settings, fake_db):
                 json={"email": "cfg@example.com", "password": "password123", "name": "Cfg"},
             )
             assert resp.status_code == 503
+
+
+async def test_resend_email_adapter_sends_expected_request(monkeypatch):
+    from app import email_service
+
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"id": "email_123"}
+
+    class FakeAsyncClient:
+        def __init__(self, timeout=10.0):
+            captured["timeout"] = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None):
+            captured["url"] = url
+            captured["json"] = json
+            captured["headers"] = headers
+            return FakeResp()
+
+    monkeypatch.setattr(email_service.httpx, "AsyncClient", FakeAsyncClient)
+
+    cfg = Settings(
+        mongodb_uri="mongodb://unused",
+        mongodb_db="test",
+        jwt_secret="secret",
+        jwt_expire_minutes=60,
+        admin_email="",
+        admin_password="",
+        admin_name="Admin",
+        brevo_api_key="",
+        brevo_sender_email="",
+        brevo_sender_name="Krikbuzz Live",
+        resend_api_key="re_fake_test_key",
+        resend_sender_email="Krikbuzz Live <onboarding@resend.dev>",
+        cors_origins=[],
+        static_dir="",
+    )
+    await email_service.send_otp_email("fan@example.com", "Fan", "123456", cfg)
+
+    assert captured["url"] == email_service.RESEND_API_URL
+    assert captured["headers"]["Authorization"] == "Bearer re_fake_test_key"
+    assert captured["json"]["from"] == "Krikbuzz Live <onboarding@resend.dev>"
+    assert captured["json"]["to"] == ["fan@example.com"]
+    assert "123456" in captured["json"]["html"]
+    assert "123456" in captured["json"]["text"]
