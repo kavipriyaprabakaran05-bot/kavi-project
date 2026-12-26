@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { fetchMe, resendOtp } from './api.js';
+import { fetchMe } from './api.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import MatchCentre from './components/MatchCentre.jsx';
-import OtpScreen from './components/OtpScreen.jsx';
 import RealMatches from './components/RealMatches.jsx';
 import StadiumBackdrop from './components/StadiumBackdrop.jsx';
 
@@ -11,7 +10,6 @@ const TOKEN_STORAGE_KEY = 'krikbuzz_token';
 export default function App() {
   const [token, setToken] = useState(null);
   const [user, setUser] = useState(null);
-  const [otpState, setOtpState] = useState(null);
   const [booting, setBooting] = useState(true);
   const [feedMode, setFeedMode] = useState('demo'); // 'demo' | 'real'
 
@@ -29,27 +27,11 @@ export default function App() {
         const result = await fetchMe(savedToken);
         if (!active) return;
 
-        if (result.user?.email_verified) {
+        if (result.user) {
           setToken(savedToken);
           setUser(result.user);
         } else {
           window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-          let initialError = '';
-          let resendAfter = 60;
-          try {
-            const otpResp = await resendOtp(result.user.email, savedToken);
-            resendAfter = otpResp.resend_after ?? 60;
-          } catch (err) {
-            initialError = err.message;
-            resendAfter = 0;
-          }
-          setOtpState({
-            email: result.user.email,
-            pendingToken: savedToken,
-            resendAfter,
-            notice: 'Please verify your email to continue.',
-            initialError,
-          });
         }
       } catch {
         window.localStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -65,11 +47,10 @@ export default function App() {
   }, []);
 
   function handleAuthenticated(newToken, newUser) {
-    if (!newUser?.email_verified) {
+    if (!newToken || !newUser) {
       return;
     }
     window.localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
-    setOtpState(null);
     setToken(newToken);
     setUser(newUser);
   }
@@ -78,7 +59,6 @@ export default function App() {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     setToken(null);
     setUser(null);
-    setOtpState(null);
   }
 
   if (booting) {
@@ -95,28 +75,12 @@ export default function App() {
     );
   }
 
-  // Gate every app page behind a valid token AND verified email.
-  if (!token || !user || !user.email_verified) {
+  if (!token || !user) {
     return (
       <>
         <StadiumBackdrop />
         <main className="kb-foreground min-vh-100 d-flex align-items-center justify-content-center p-3">
-          {otpState ? (
-            <OtpScreen
-              email={otpState.email}
-              pendingToken={otpState.pendingToken}
-              initialResendAfter={otpState.resendAfter}
-              notice={otpState.notice}
-              initialError={otpState.initialError}
-              onVerified={handleAuthenticated}
-              onBack={() => setOtpState(null)}
-            />
-          ) : (
-            <AuthScreen
-              onAuthenticated={handleAuthenticated}
-              onRequireOtp={setOtpState}
-            />
-          )}
+          <AuthScreen onAuthenticated={handleAuthenticated} />
         </main>
       </>
     );

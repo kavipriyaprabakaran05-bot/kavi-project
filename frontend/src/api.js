@@ -50,25 +50,10 @@ export function login(email, password) {
   });
 }
 
-export function requestSignupOtp(name, email, password) {
-  return requestJson('/api/auth/otp/request', {
+export function signup(name, email, password) {
+  return requestJson('/api/auth/signup', {
     method: 'POST',
     body: { name, email, password },
-  });
-}
-
-export function resendOtp(email, token = null) {
-  return requestJson('/api/auth/otp/resend', {
-    method: 'POST',
-    body: { email },
-    token,
-  });
-}
-
-export function verifyOtp(email, otp) {
-  return requestJson('/api/auth/otp/verify', {
-    method: 'POST',
-    body: { email, otp },
   });
 }
 

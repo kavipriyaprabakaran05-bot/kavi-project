@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { login, requestSignupOtp, resendOtp } from '../api.js';
+import { login, signup } from '../api.js';
 
-export default function AuthScreen({ onAuthenticated, onRequireOtp }) {
+export default function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -38,36 +38,10 @@ export default function AuthScreen({ onAuthenticated, onRequireOtp }) {
     try {
       if (mode === 'signin') {
         const result = await login(cleanEmail, password);
-        if (!result.user.email_verified) {
-          // Do not enter the app until OTP verification succeeds.
-          let initialError = '';
-          let resendAfter = 60;
-          try {
-            const otpResp = await resendOtp(result.user.email, result.token);
-            resendAfter = otpResp.resend_after ?? 60;
-          } catch (otpErr) {
-            initialError = otpErr.message;
-            resendAfter = 0;
-          }
-          onRequireOtp({
-            email: result.user.email,
-            pendingToken: result.token,
-            resendAfter,
-            notice: 'Please verify your email to continue.',
-            initialError,
-          });
-          return;
-        }
         onAuthenticated(result.token, result.user);
       } else {
-        const result = await requestSignupOtp(name.trim(), cleanEmail, password);
-        onRequireOtp({
-          email: result.email || cleanEmail,
-          pendingToken: null,
-          resendAfter: result.resend_after ?? 60,
-          notice: 'We sent a 6-digit verification code to your email.',
-          initialError: '',
-        });
+        const result = await signup(name.trim(), cleanEmail, password);
+        onAuthenticated(result.token, result.user);
       }
     } catch (err) {
       setError(err.message);
@@ -183,7 +157,7 @@ export default function AuthScreen({ onAuthenticated, onRequireOtp }) {
                 role="status"
                 aria-hidden="true"
               />
-              {mode === 'signin' ? 'Signing in...' : 'Sending code...'}
+              {mode === 'signin' ? 'Signing in...' : 'Creating account...'}
             </>
           ) : mode === 'signin' ? (
             'Sign in'
