@@ -1,4 +1,12 @@
-const API_BASE = '';
+export const API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+
+export function getWsBase() {
+  if (API_BASE) {
+    return API_BASE.replace(/^http/i, 'ws');
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}`;
+}
 
 async function requestJson(path, { method = 'GET', body, token } = {}) {
   const headers = {};

@@ -5,6 +5,7 @@ import {
   fetchRealCommentary,
   fetchRealFixture,
   fetchRealLiveScores,
+  getWsBase,
 } from '../api.js';
 import useVoiceCommentary from '../useVoiceCommentary.js';
 import AskPanel from './AskPanel.jsx';
@@ -35,8 +36,7 @@ function realChipLabel(ball) {
 }
 
 function buildWsUrl(matchId) {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}`;
+  return `${getWsBase()}/ws?matchId=${encodeURIComponent(matchId)}`;
 }
 
 export default function RealMatches({ user, token }) {

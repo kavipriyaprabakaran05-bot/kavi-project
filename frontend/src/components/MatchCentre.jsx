@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchChatHistory, fetchMatches, simulateBall } from '../api.js';
+import { fetchChatHistory, fetchMatches, getWsBase, simulateBall } from '../api.js';
 import useVoiceCommentary from '../useVoiceCommentary.js';
 import AskPanel from './AskPanel.jsx';
 import ChatPanel from './ChatPanel.jsx';
@@ -29,8 +29,7 @@ function formatInningsLine(inn) {
 }
 
 function buildWsUrl(matchId, since) {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
+  return `${getWsBase()}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
 }
 
 export default function MatchCentre({ user, token }) {
