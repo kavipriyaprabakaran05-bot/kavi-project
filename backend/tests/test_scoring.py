@@ -256,3 +256,43 @@ async def test_matches_balls_and_admin_simulate_endpoints(app_client):
 
     after_one = await client.get("/api/matches/demo/balls?since=1")
     assert [b["seq"] for b in after_one.json()["balls"]] == [2]
+
+
+async def test_legacy_atlas_docs_do_not_break_endpoints(app_client, fake_db):
+    _, client = app_client
+
+    # Simulate legacy Mongoose documents in users, matches, and balls.
+    await fake_db.users.insert_one(
+        {"email": "legacy@example.com", "name": "Legacy", "passwordHash": "old", "role": "fan"}
+    )
+    await fake_db.matches.insert_one({"title": "Old Match", "teams": []})
+    await fake_db.balls.insert_one({"matchId": "demo", "seq": 19})
+
+    # Legacy user login returns clean 401 instead of 500 KeyError.
+    bad_login = await client.post(
+        "/api/auth/login",
+        json={"email": "legacy@example.com", "password": "secret"},
+    )
+    assert bad_login.status_code == 401
+
+    # GET /api/matches skips legacy match doc without matchId/team_a/team_b.
+    matches_resp = await client.get("/api/matches")
+    assert matches_resp.status_code == 200
+    assert [m["id"] for m in matches_resp.json()["matches"]] == ["demo"]
+
+    # GET /api/matches/demo/balls skips legacy ball without cycle.
+    balls_resp = await client.get("/api/matches/demo/balls?since=0")
+    assert balls_resp.status_code == 200
+    assert balls_resp.json()["balls"] == []
+
+    # Admin simulate syncs counter past legacy seq=19 and stores seq=20.
+    admin_resp = await client.post(
+        "/api/auth/login",
+        json={"email": "admin@krikbuzz.test", "password": "AdminPassword123!"},
+    )
+    sim = await client.post(
+        "/api/matches/demo/simulate",
+        headers={"Authorization": f"Bearer {admin_resp.json()['token']}"},
+    )
+    assert sim.status_code == 201
+    assert sim.json()["ball"]["seq"] == 20

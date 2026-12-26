@@ -35,6 +35,21 @@ async def next_seq(db, match_id: str) -> int:
     return int(doc["seq"])
 
 
+async def sync_seq_counter(db, match_id: str) -> int:
+    """Ensure the sequence counter is at least the max existing seq in balls."""
+    latest = await db.balls.find_one({"matchId": match_id}, sort=[("seq", -1)])
+    max_existing = int(latest["seq"]) if latest and "seq" in latest else 0
+    if max_existing <= 0:
+        return 0
+    doc = await db.counters.find_one_and_update(
+        {"_id": f"ball_seq:{match_id}"},
+        {"$max": {"seq": max_existing}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return int(doc["seq"])
+
+
 async def seed_admin(db, settings: Settings) -> None:
     """Create the seeded admin account from env vars if it does not already exist."""
     if not settings.admin_email or not settings.admin_password:

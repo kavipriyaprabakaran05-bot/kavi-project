@@ -15,7 +15,13 @@ router = APIRouter(prefix="/api/matches", tags=["matches"])
 async def list_matches(request: Request):
     """Return all matches with their live current-cycle scorecard."""
     db = request.app.state.db
-    cursor = db.matches.find({})
+    cursor = db.matches.find(
+        {
+            "matchId": {"$exists": True},
+            "team_a": {"$exists": True},
+            "team_b": {"$exists": True},
+        }
+    )
     docs = [doc async for doc in cursor]
     matches = [await build_match_summary(db, doc) for doc in docs]
     return {"matches": matches}
@@ -29,7 +35,13 @@ async def get_balls(
 ):
     """Return every delivery for this match with seq > since, ordered by seq."""
     db = request.app.state.db
-    cursor = db.balls.find({"matchId": match_id, "seq": {"$gt": since}}).sort("seq", 1)
+    cursor = db.balls.find(
+        {
+            "matchId": match_id,
+            "cycle": {"$exists": True},
+            "seq": {"$gt": since},
+        }
+    ).sort("seq", 1)
     balls = [serialize_ball(doc) async for doc in cursor]
     return {"balls": balls}
 

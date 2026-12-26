@@ -16,6 +16,8 @@ def _matches(doc: dict, filt: dict) -> bool:
         actual = doc.get(key)
         if isinstance(expected, dict):
             for op, val in expected.items():
+                if op == "$exists" and ((key in doc) != bool(val)):
+                    return False
                 if op == "$lt" and not (actual is not None and actual < val):
                     return False
                 if op == "$gt" and not (actual is not None and actual > val):
@@ -81,11 +83,14 @@ class FakeCollection:
         matched = [deepcopy(d) for d in self.docs if _matches(d, filt)]
         return FakeCursor(matched)
 
-    async def find_one(self, filt: dict):
-        for doc in self.docs:
-            if _matches(doc, filt):
-                return deepcopy(doc)
-        return None
+    async def find_one(self, filt: dict, sort=None):
+        matches = [doc for doc in self.docs if _matches(doc, filt)]
+        if not matches:
+            return None
+        if sort:
+            for key, direction in reversed(sort):
+                matches.sort(key=lambda d: d.get(key, 0), reverse=(direction < 0))
+        return deepcopy(matches[0])
 
     async def insert_one(self, doc: dict):
         new_doc = deepcopy(doc)
@@ -102,6 +107,10 @@ class FakeCollection:
         if "$inc" in update:
             for k, v in update["$inc"].items():
                 doc[k] = doc.get(k, 0) + v
+        if "$max" in update:
+            for k, v in update["$max"].items():
+                if k not in doc or v > doc[k]:
+                    doc[k] = v
 
     async def update_one(self, filt: dict, update: dict, upsert: bool = False):
         for i, doc in enumerate(self.docs):

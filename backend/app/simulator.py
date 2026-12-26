@@ -6,8 +6,9 @@ import random
 from datetime import datetime, timezone
 
 from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 
-from app.db import next_seq
+from app.db import next_seq, sync_seq_counter
 from app.scoring import (
     compute_scorecard,
     format_ball_label,
@@ -107,15 +108,16 @@ def build_match_doc(match_id: str) -> dict:
 
 async def ensure_match_exists(db, match_id: str) -> dict:
     doc = await db.matches.find_one({"matchId": match_id})
-    if doc is not None:
-        return doc
-    new_doc = build_match_doc(match_id)
-    await db.matches.update_one(
-        {"matchId": match_id},
-        {"$setOnInsert": new_doc},
-        upsert=True,
-    )
-    return await db.matches.find_one({"matchId": match_id})
+    if doc is None:
+        new_doc = build_match_doc(match_id)
+        await db.matches.update_one(
+            {"matchId": match_id},
+            {"$setOnInsert": new_doc},
+            upsert=True,
+        )
+        doc = await db.matches.find_one({"matchId": match_id})
+    await sync_seq_counter(db, match_id)
+    return doc
 
 
 def _pick_random_outcome(rng: random.Random) -> dict:
@@ -262,7 +264,12 @@ async def simulate_next_ball(
             ),
             "timestamp": now,
         }
-        await db.balls.insert_one(ball_doc)
+        try:
+            await db.balls.insert_one(ball_doc)
+        except DuplicateKeyError:
+            await sync_seq_counter(db, match_id)
+            ball_doc["seq"] = await next_seq(db, match_id)
+            await db.balls.insert_one(ball_doc)
         serialized = serialize_ball(ball_doc)
 
     if on_ball_saved is not None:

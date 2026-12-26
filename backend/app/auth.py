@@ -141,7 +141,8 @@ async def login(body: LoginRequest, request: Request):
     db = request.app.state.db
     email = _normalize_email(body.email)
     user = await db.users.find_one({"email": email})
-    if user is None or not verify_value(body.password, user["password_hash"]):
+    stored_hash = user.get("password_hash") if user else None
+    if user is None or not stored_hash or not verify_value(body.password, stored_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
