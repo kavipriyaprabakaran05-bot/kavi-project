@@ -365,6 +365,10 @@ async def test_resend_email_adapter_sends_expected_request(monkeypatch):
         resend_api_key="re_fake_test_key",
         resend_sender_email="Krikbuzz Live <onboarding@resend.dev>",
         sportmonks_api_token="",
+        llm_provider="gemini",
+        llm_api_key="",
+        llm_model="",
+        gemini_api_key="",
         cors_origins=[],
         static_dir="",
     )

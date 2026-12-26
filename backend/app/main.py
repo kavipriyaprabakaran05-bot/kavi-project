@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -7,19 +8,26 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.ai import generate_commentary, router as ai_router
 from app.auth import router as auth_router
+from app.chat import router as chat_router
 from app.config import load_settings
 from app.db import create_mongo_client, ensure_indexes, seed_admin
 from app.email_service import send_otp_email
+from app.llm import generate_text
 from app.matches import router as matches_router
+from app.predictions import router as predictions_router, score_completed_overs
 from app.simulator import (
     DEMO_MATCH_ID,
     ensure_match_exists,
+    load_cycle_balls,
     run_demo_simulator,
     serialize_ball,
 )
 from app.sportmonks import router as sportmonks_router
 from app.ws_hub import WebSocketHub
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -27,7 +35,9 @@ def create_app(
     settings=None,
     db=None,
     otp_sender=None,
+    llm_fn=None,
     start_simulator: bool = True,
+    enable_commentary: bool = True,
 ) -> FastAPI:
     cfg = settings or load_settings()
 
@@ -35,11 +45,56 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.settings = cfg
         app.state.send_otp_email = otp_sender or send_otp_email
+        app.state.llm_fn = llm_fn or generate_text
         app.state.ws_hub = WebSocketHub()
 
+        async def _emit_commentary(ball: dict) -> None:
+            try:
+                text, source = await generate_commentary(
+                    ball, cfg, llm_fn=app.state.llm_fn
+                )
+                app.state.ws_hub.broadcast(
+                    ball["matchId"],
+                    {
+                        "type": "commentary",
+                        "matchId": ball["matchId"],
+                        "seq": ball["seq"],
+                        "cycle": ball["cycle"],
+                        "text": text,
+                        "source": source,
+                    },
+                )
+            except Exception:
+                logger.exception("Commentary generation failed for seq=%s", ball.get("seq"))
+
         async def on_ball_saved(ball: dict) -> None:
-            # Ball is already saved in MongoDB before this hook runs.
+            # 1) Ball is already saved in MongoDB; broadcast it FIRST immediately.
             app.state.ws_hub.broadcast(ball["matchId"], ball)
+
+            # 2) Score any completed overs idempotently and notify leaderboard watchers.
+            try:
+                match_doc = await ensure_match_exists(app.state.db, ball["matchId"])
+                cycle_balls = await load_cycle_balls(
+                    app.state.db, ball["matchId"], ball["cycle"]
+                )
+                scored_count = await score_completed_overs(
+                    app.state.db, match_doc, cycle_balls
+                )
+                if scored_count > 0:
+                    app.state.ws_hub.broadcast(
+                        ball["matchId"],
+                        {
+                            "type": "leaderboard",
+                            "matchId": ball["matchId"],
+                            "cycle": ball["cycle"],
+                        },
+                    )
+            except Exception:
+                logger.exception("Prediction scoring failed for seq=%s", ball.get("seq"))
+
+            # 3) Generate one-line commentary asynchronously AFTER the ball broadcast.
+            if enable_commentary and app.state.ws_hub.client_count(ball["matchId"]) > 0:
+                asyncio.create_task(_emit_commentary(ball))
 
         app.state.on_ball_saved = on_ball_saved
 
@@ -73,7 +128,7 @@ def create_app(
             if mongo_client is not None:
                 await mongo_client.close()
 
-    app = FastAPI(title="Krikbuzz Live", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="Krikbuzz Live", version="0.6.0", lifespan=lifespan)
 
     if cfg.cors_origins:
         app.add_middleware(
@@ -115,6 +170,9 @@ def create_app(
 
     app.include_router(auth_router)
     app.include_router(matches_router)
+    app.include_router(predictions_router)
+    app.include_router(ai_router)
+    app.include_router(chat_router)
     app.include_router(sportmonks_router)
 
     # Serve the built React app in production (one Docker service).

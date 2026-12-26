@@ -75,6 +75,10 @@ async def test_real_livescores_and_fixture_cached(monkeypatch, fake_db):
         resend_api_key="",
         resend_sender_email="Krikbuzz Live <onboarding@resend.dev>",
         sportmonks_api_token="fake-sm-token",
+        llm_provider="gemini",
+        llm_api_key="",
+        llm_model="",
+        gemini_api_key="",
         cors_origins=[],
         static_dir="",
     )

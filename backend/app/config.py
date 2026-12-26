@@ -24,6 +24,10 @@ class Settings:
     resend_api_key: str
     resend_sender_email: str
     sportmonks_api_token: str
+    llm_provider: str
+    llm_api_key: str
+    llm_model: str
+    gemini_api_key: str
     cors_origins: list[str]
     static_dir: str
 
@@ -31,6 +35,12 @@ class Settings:
 def load_settings() -> Settings:
     raw_origins = os.getenv("CORS_ORIGINS", "")
     origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+    llm_key = os.getenv("LLM_API_KEY", "").strip()
+    raw_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+    # Auto-select Gemini when only GEMINI_API_KEY is present.
+    if not raw_provider:
+        raw_provider = "gemini" if (gemini_key and not llm_key) else "groq"
     return Settings(
         mongodb_uri=os.getenv("MONGODB_URI", "").strip(),
         mongodb_db=os.getenv("MONGODB_DB", "krikbuzz").strip() or "krikbuzz",
@@ -46,6 +56,10 @@ def load_settings() -> Settings:
         resend_sender_email=os.getenv("RESEND_SENDER_EMAIL", "Krikbuzz Live <onboarding@resend.dev>").strip()
         or "Krikbuzz Live <onboarding@resend.dev>",
         sportmonks_api_token=os.getenv("SPORTMONKS_API_TOKEN", "").strip(),
+        llm_provider=raw_provider,
+        llm_api_key=llm_key,
+        llm_model=os.getenv("LLM_MODEL", "").strip(),
+        gemini_api_key=gemini_key,
         cors_origins=origins,
         static_dir=os.getenv("STATIC_DIR", "").strip(),
     )

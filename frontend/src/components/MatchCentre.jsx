@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchMatches, simulateBall } from '../api.js';
+import { fetchChatHistory, fetchMatches, simulateBall } from '../api.js';
+import AskPanel from './AskPanel.jsx';
+import ChatPanel from './ChatPanel.jsx';
+import PredictionsPanel from './PredictionsPanel.jsx';
 
 const MATCH_ID = 'demo';
 const BACKOFF_INITIAL_MS = 1000;
@@ -32,21 +35,25 @@ function buildWsUrl(matchId, since) {
 export default function MatchCentre({ user, token }) {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
-  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'scorecard'
-  const [connStatus, setConnStatus] = useState('connecting'); // 'live' | 'connecting' | 'reconnecting'
+  const [commentaryBySeq, setCommentaryBySeq] = useState({});
+  const [chatMessages, setChatMessages] = useState([]);
+  const [leaderboardTick, setLeaderboardTick] = useState(0);
+  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'scorecard' | 'predict' | 'ask' | 'chat'
+  const [connStatus, setConnStatus] = useState('connecting');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [simulating, setSimulating] = useState(false);
 
   const lastSeqRef = useRef(0);
   const seenSeqsRef = useRef(new Set());
+  const seenChatIdsRef = useRef(new Set());
   const refreshTimerRef = useRef(null);
 
   const mergeBall = useCallback((incoming) => {
     if (!incoming || incoming.seq == null) return false;
     const seq = Number(incoming.seq);
     if (seenSeqsRef.current.has(seq)) {
-      return false; // Ignore duplicates across replay/reconnect
+      return false;
     }
     seenSeqsRef.current.add(seq);
     if (seq > lastSeqRef.current) {
@@ -58,6 +65,13 @@ export default function MatchCentre({ user, token }) {
       return next.slice(0, 80);
     });
     return true;
+  }, []);
+
+  const mergeChatMessage = useCallback((incoming) => {
+    if (!incoming || !incoming.id) return;
+    if (seenChatIdsRef.current.has(incoming.id)) return;
+    seenChatIdsRef.current.add(incoming.id);
+    setChatMessages((prev) => [...prev.slice(-99), incoming]);
   }, []);
 
   const refreshMatch = useCallback(async () => {
@@ -91,6 +105,14 @@ export default function MatchCentre({ user, token }) {
     let backoffMs = BACKOFF_INITIAL_MS;
 
     refreshMatch();
+    fetchChatHistory(MATCH_ID, 50)
+      .then((resp) => {
+        if (!active) return;
+        for (const m of resp.messages || []) {
+          mergeChatMessage(m);
+        }
+      })
+      .catch(() => {});
 
     function connect() {
       if (!active) return;
@@ -116,13 +138,23 @@ export default function MatchCentre({ user, token }) {
           const isNew = mergeBall(msg);
           if (isNew) {
             scheduleMatchRefresh();
+            if (msg.ball_in_over === 1 || msg.is_wicket) {
+              setLeaderboardTick((t) => t + 1);
+            }
           }
+        } else if (msg.type === 'commentary' && msg.seq != null && msg.text) {
+          setCommentaryBySeq((prev) => ({
+            ...prev,
+            [msg.seq]: { text: msg.text, source: msg.source || 'template' },
+          }));
+        } else if (msg.type === 'chat') {
+          mergeChatMessage(msg);
+        } else if (msg.type === 'leaderboard') {
+          setLeaderboardTick((t) => t + 1);
         }
       };
 
-      ws.onerror = () => {
-        // Close event will trigger auto-reconnect.
-      };
+      ws.onerror = () => {};
 
       ws.onclose = () => {
         if (!active) return;
@@ -145,7 +177,7 @@ export default function MatchCentre({ user, token }) {
       }
       if (ws) ws.close();
     };
-  }, [mergeBall, refreshMatch, scheduleMatchRefresh]);
+  }, [mergeBall, mergeChatMessage, refreshMatch, scheduleMatchRefresh]);
 
   async function handleSimulate() {
     setSimulating(true);
@@ -204,6 +236,14 @@ export default function MatchCentre({ user, token }) {
         : match.status === 'completed'
           ? 'Final'
           : 'Live';
+
+  const tabs = [
+    { id: 'feed', label: `Feed (${currentCycleBalls.length})` },
+    { id: 'scorecard', label: 'Scorecard' },
+    { id: 'predict', label: 'Predict' },
+    { id: 'ask', label: 'Ask AI' },
+    { id: 'chat', label: `Chat (${chatMessages.length})` },
+  ];
 
   return (
     <div className="d-flex flex-column gap-3">
@@ -308,7 +348,6 @@ export default function MatchCentre({ user, token }) {
           </div>
         </div>
 
-        {/* Active crease strip */}
         <div className="row g-2 mt-3">
           <div className="col-12 col-md-4">
             <div className="kb-crease-box small h-100">
@@ -385,65 +424,71 @@ export default function MatchCentre({ user, token }) {
         </div>
       </section>
 
-      {/* Tabs: Live Feed / Scorecard */}
+      {/* Navigation Tabs */}
       <div className="card kb-home-card bg-white p-3">
         <div
-          className="nav nav-pills kb-section-tabs bg-light rounded-3 p-1 mb-3"
+          className="nav nav-pills kb-section-tabs bg-light rounded-3 p-1 mb-3 flex-nowrap overflow-auto gap-1"
           role="tablist"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'feed'}
-            className={`nav-link flex-fill py-2 ${activeTab === 'feed' ? 'active' : ''}`}
-            onClick={() => setActiveTab('feed')}
-          >
-            Ball-by-ball feed ({currentCycleBalls.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'scorecard'}
-            className={`nav-link flex-fill py-2 ${activeTab === 'scorecard' ? 'active' : ''}`}
-            onClick={() => setActiveTab('scorecard')}
-          >
-            Full scorecard
-          </button>
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === t.id}
+              className={`nav-link flex-fill text-nowrap py-2 px-2 small ${
+                activeTab === t.id ? 'active' : ''
+              }`}
+              onClick={() => setActiveTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
-        {activeTab === 'feed' ? (
+        {activeTab === 'feed' && (
           currentCycleBalls.length === 0 ? (
             <div className="text-center text-secondary py-4 small">
               Waiting for the next delivery...
             </div>
           ) : (
             <div className="kb-feed-scroll">
-              {currentCycleBalls.map((b) => (
-                <div
-                  key={b.seq}
-                  className="kb-ball-row py-2 d-flex align-items-center gap-3"
-                >
-                  <div className="text-center" style={{ minWidth: '46px' }}>
-                    <div className="fw-bold small">{b.over_label.split(' ')[0]}</div>
-                    <div className="text-secondary" style={{ fontSize: '0.68rem' }}>
-                      #{b.seq}
+              {currentCycleBalls.map((b) => {
+                const comm = commentaryBySeq[b.seq];
+                return (
+                  <div
+                    key={b.seq}
+                    className="kb-ball-row py-2 d-flex align-items-start gap-3"
+                  >
+                    <div className="text-center pt-1" style={{ minWidth: '46px' }}>
+                      <div className="fw-bold small">{b.over_label.split(' ')[0]}</div>
+                      <div className="text-secondary" style={{ fontSize: '0.68rem' }}>
+                        #{b.seq}
+                      </div>
+                    </div>
+                    <span className={`${chipClass(b)} mt-1`}>{b.label}</span>
+                    <div className="flex-grow-1 min-w-0">
+                      <div className="small fw-semibold text-truncate">
+                        {b.bowler} to {b.batter}
+                      </div>
+                      <div className="small text-secondary">{b.description}</div>
+                      {comm && (
+                        <div className="small text-success mt-1 fst-italic">
+                          {comm.text}
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-end small fw-semibold pt-1" style={{ minWidth: '34px' }}>
+                      +{b.total_runs}
                     </div>
                   </div>
-                  <span className={chipClass(b)}>{b.label}</span>
-                  <div className="flex-grow-1 min-w-0">
-                    <div className="small fw-semibold text-truncate">
-                      {b.bowler} to {b.batter}
-                    </div>
-                    <div className="small text-secondary">{b.description}</div>
-                  </div>
-                  <div className="text-end small fw-semibold" style={{ minWidth: '34px' }}>
-                    +{b.total_runs}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )
-        ) : (
+        )}
+
+        {activeTab === 'scorecard' && (
           <div className="d-flex flex-column gap-4">
             {inningsList.map((inn) => (
               <div key={inn.innings}>
@@ -526,6 +571,26 @@ export default function MatchCentre({ user, token }) {
               </div>
             ))}
           </div>
+        )}
+
+        {activeTab === 'predict' && (
+          <PredictionsPanel
+            matchId={MATCH_ID}
+            token={token}
+            refreshKey={leaderboardTick}
+            currentCycle={match.cycle}
+          />
+        )}
+
+        {activeTab === 'ask' && <AskPanel matchId={MATCH_ID} />}
+
+        {activeTab === 'chat' && (
+          <ChatPanel
+            matchId={MATCH_ID}
+            token={token}
+            messages={chatMessages}
+            user={user}
+          />
         )}
       </div>
     </div>

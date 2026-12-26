@@ -22,6 +22,20 @@ async def ensure_indexes(db) -> None:
     # Unique delivery sequence per match; never resets across simulator cycles.
     await db.balls.create_index([("matchId", 1), ("seq", 1)], unique=True)
     await db.balls.create_index([("matchId", 1), ("cycle", 1), ("seq", 1)])
+    # One prediction per user per match/cycle/innings/over.
+    await db.predictions.create_index(
+        [
+            ("userId", 1),
+            ("matchId", 1),
+            ("cycle", 1),
+            ("innings", 1),
+            ("over", 1),
+        ],
+        unique=True,
+    )
+    await db.predictions.create_index([("matchId", 1), ("cycle", 1), ("scored", 1)])
+    # Public chat lookup by match ordered by newest.
+    await db.chat_messages.create_index([("matchId", 1), ("timestamp", -1)])
 
 
 async def next_seq(db, match_id: str) -> int:

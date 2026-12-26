@@ -98,3 +98,40 @@ export function fetchRealLiveScores() {
 export function fetchRealFixture(fixtureId) {
   return requestJson(`/api/real/fixtures/${encodeURIComponent(fixtureId)}`);
 }
+
+export function submitPrediction(matchId, { innings, over, bucket }, token) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
+    method: 'POST',
+    body: { innings, over, bucket },
+    token,
+  });
+}
+
+export function fetchMyPredictions(matchId, token) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/predictions/me`, {
+    token,
+  });
+}
+
+export function fetchLeaderboard(matchId) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`);
+}
+
+export function askMatch(matchId, question) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+    method: 'POST',
+    body: { question },
+  });
+}
+
+export function fetchChatHistory(matchId, limit = 50) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat?limit=${limit}`);
+}
+
+export function postChatMessage(matchId, text, token) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/chat`, {
+    method: 'POST',
+    body: { text },
+    token,
+  });
+}

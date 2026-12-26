@@ -36,8 +36,12 @@ class FakeCursor:
     def __init__(self, docs: list[dict]):
         self._docs = docs
 
-    def sort(self, key: str, direction: int = 1):
-        self._docs.sort(key=lambda d: d.get(key, 0), reverse=(direction < 0))
+    def sort(self, key_or_list, direction: int = 1):
+        if isinstance(key_or_list, list):
+            for key, dir_ in reversed(key_or_list):
+                self._docs.sort(key=lambda d: d.get(key, 0), reverse=(dir_ < 0))
+        else:
+            self._docs.sort(key=lambda d: d.get(key_or_list, 0), reverse=(direction < 0))
         return self
 
     def __aiter__(self):
@@ -168,6 +172,8 @@ class FakeDB:
         self.matches = FakeCollection()
         self.balls = FakeCollection()
         self.counters = FakeCollection()
+        self.predictions = FakeCollection()
+        self.chat_messages = FakeCollection()
 
 
 @pytest.fixture
@@ -186,6 +192,10 @@ def test_settings():
         resend_api_key="",
         resend_sender_email="Krikbuzz Live <onboarding@resend.dev>",
         sportmonks_api_token="",
+        llm_provider="gemini",
+        llm_api_key="",
+        llm_model="",
+        gemini_api_key="",
         cors_origins=[],
         static_dir="",
     )
