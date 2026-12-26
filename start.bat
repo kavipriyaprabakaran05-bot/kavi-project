@@ -195,11 +195,11 @@ powershell -NoProfile -Command ^
   "    if ($c.OwningProcess -gt 0) { taskkill /F /T /PID $c.OwningProcess | Out-Null; Write-Host ('      Stopped process tree PID ' + $c.OwningProcess + ' on port ' + $p) } " ^
   "  } " ^
   "}"
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 
 :: 7. Launch Backend & Frontend in separate windows (synced to PORT from .env)
 echo       Starting Backend ^(port !API_PORT!^) and Frontend ^(port 5173^)...
-start "Krikbuzz Live - Backend" /D "%ROOT%\backend" cmd /k ""%ROOT%\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port !API_PORT! --reload"
+start "Krikbuzz Live - Backend" /D "%ROOT%\backend" cmd /k ""%ROOT%\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port !API_PORT!"
 start "Krikbuzz Live - Frontend" /D "%ROOT%\frontend" cmd /k "set "VITE_API_PORT=!API_PORT!" && npm run dev"
 
 :: 8. Wait until the backend health endpoint responds (up to 30s) before opening browser
@@ -214,7 +214,7 @@ powershell -NoProfile -Command ^
 
 echo.
 echo ==================================================
-echo   Krikbuzz Live is ready!
+echo   Krikbuzz Live is ready
 echo   Frontend : http://localhost:5173
 echo   Backend  : http://127.0.0.1:!API_PORT!/api/health
 echo   API Docs : http://127.0.0.1:!API_PORT!/docs
