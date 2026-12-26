@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchBalls, fetchMatches, simulateBall } from '../api.js';
+import { fetchMatches, simulateBall } from '../api.js';
 
 const MATCH_ID = 'demo';
-const POLL_MS = 2000;
+const BACKOFF_INITIAL_MS = 1000;
+const BACKOFF_MAX_MS = 10000;
 
 function chipClass(ball) {
   if (ball.is_wicket) return 'kb-ball-chip kb-ball-chip--wicket';
-  if (ball.extra_type === 'wide' || ball.extra_type === 'noball' || ball.extra_type === 'bye' || ball.extra_type === 'legbye') {
+  if (
+    ball.extra_type === 'wide' ||
+    ball.extra_type === 'noball' ||
+    ball.extra_type === 'bye' ||
+    ball.extra_type === 'legbye'
+  ) {
     return 'kb-ball-chip kb-ball-chip--extra';
   }
   if (ball.runs_off_bat === 6) return 'kb-ball-chip kb-ball-chip--six';
@@ -18,69 +24,135 @@ function formatInningsLine(inn) {
   return `${inn.runs}/${inn.wickets} (${inn.overs})`;
 }
 
+function buildWsUrl(matchId, since) {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
+}
+
 export default function MatchCentre({ user, token }) {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'scorecard'
+  const [connStatus, setConnStatus] = useState('connecting'); // 'live' | 'connecting' | 'reconnecting'
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [simulating, setSimulating] = useState(false);
 
   const lastSeqRef = useRef(0);
   const seenSeqsRef = useRef(new Set());
+  const refreshTimerRef = useRef(null);
 
-  const mergeBalls = useCallback((incoming) => {
-    if (!incoming || incoming.length === 0) return;
-    const fresh = [];
-    for (const b of incoming) {
-      if (!seenSeqsRef.current.has(b.seq)) {
-        seenSeqsRef.current.add(b.seq);
-        fresh.push(b);
-      }
-      if (b.seq > lastSeqRef.current) {
-        lastSeqRef.current = b.seq;
-      }
+  const mergeBall = useCallback((incoming) => {
+    if (!incoming || incoming.seq == null) return false;
+    const seq = Number(incoming.seq);
+    if (seenSeqsRef.current.has(seq)) {
+      return false; // Ignore duplicates across replay/reconnect
     }
-    if (fresh.length === 0) return;
+    seenSeqsRef.current.add(seq);
+    if (seq > lastSeqRef.current) {
+      lastSeqRef.current = seq;
+    }
     setBalls((prev) => {
-      const combined = [...prev, ...fresh];
-      combined.sort((a, b) => b.seq - a.seq);
-      return combined.slice(0, 80);
+      const next = [incoming, ...prev];
+      next.sort((a, b) => b.seq - a.seq);
+      return next.slice(0, 80);
     });
+    return true;
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refreshMatch = useCallback(async () => {
     try {
-      const [matchResp, ballsResp] = await Promise.all([
-        fetchMatches(),
-        fetchBalls(MATCH_ID, lastSeqRef.current),
-      ]);
+      const matchResp = await fetchMatches();
       const found =
         (matchResp.matches || []).find((m) => m.matchId === MATCH_ID) ||
         matchResp.matches?.[0] ||
         null;
       setMatch(found);
-      mergeBalls(ballsResp.balls || []);
       setError('');
     } catch (err) {
       setError(err.message || 'Could not load live match data.');
     } finally {
       setLoading(false);
     }
-  }, [mergeBalls]);
+  }, []);
+
+  const scheduleMatchRefresh = useCallback(() => {
+    if (refreshTimerRef.current) return;
+    refreshTimerRef.current = window.setTimeout(() => {
+      refreshTimerRef.current = null;
+      refreshMatch();
+    }, 150);
+  }, [refreshMatch]);
 
   useEffect(() => {
-    refresh();
-    const id = window.setInterval(refresh, POLL_MS);
-    return () => window.clearInterval(id);
-  }, [refresh]);
+    let active = true;
+    let ws = null;
+    let reconnectTimer = null;
+    let backoffMs = BACKOFF_INITIAL_MS;
+
+    refreshMatch();
+
+    function connect() {
+      if (!active) return;
+      const since = lastSeqRef.current;
+      ws = new WebSocket(buildWsUrl(MATCH_ID, since));
+
+      ws.onopen = () => {
+        if (!active) return;
+        backoffMs = BACKOFF_INITIAL_MS;
+        setConnStatus('live');
+        setError('');
+      };
+
+      ws.onmessage = (event) => {
+        if (!active) return;
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+        if (msg.type === 'ball') {
+          const isNew = mergeBall(msg);
+          if (isNew) {
+            scheduleMatchRefresh();
+          }
+        }
+      };
+
+      ws.onerror = () => {
+        // Close event will trigger auto-reconnect.
+      };
+
+      ws.onclose = () => {
+        if (!active) return;
+        setConnStatus('reconnecting');
+        const jitter = Math.floor(Math.random() * 250);
+        const delay = Math.min(BACKOFF_MAX_MS, backoffMs) + jitter;
+        backoffMs = Math.min(BACKOFF_MAX_MS, backoffMs * 2);
+        reconnectTimer = window.setTimeout(connect, delay);
+      };
+    }
+
+    connect();
+
+    return () => {
+      active = false;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (refreshTimerRef.current) {
+        window.clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = null;
+      }
+      if (ws) ws.close();
+    };
+  }, [mergeBall, refreshMatch, scheduleMatchRefresh]);
 
   async function handleSimulate() {
     setSimulating(true);
     setError('');
     try {
       const res = await simulateBall(MATCH_ID, token);
-      if (res.ball) mergeBalls([res.ball]);
+      if (res.ball) mergeBall(res.ball);
       if (res.match) setMatch(res.match);
     } catch (err) {
       setError(err.message);
@@ -114,7 +186,6 @@ export default function MatchCentre({ user, token }) {
   const nonStrikerStats = activeInnings?.batters?.find((b) => b.name === match.non_striker);
   const bowlerStats = activeInnings?.bowlers?.find((b) => b.name === match.current_bowler);
 
-  // Feed shows the current cycle's deliveries newest-first.
   const currentCycleBalls = balls.filter((b) => b.cycle === match.cycle);
   const overChips = activeInnings?.current_over_balls || [];
 
@@ -125,8 +196,23 @@ export default function MatchCentre({ user, token }) {
       ? Math.max(0, match.max_overs * 6 - (activeInnings.legal_balls || 0))
       : null;
 
+  const statusLabel =
+    connStatus === 'reconnecting'
+      ? 'Reconnecting'
+      : connStatus === 'connecting'
+        ? 'Connecting'
+        : match.status === 'completed'
+          ? 'Final'
+          : 'Live';
+
   return (
     <div className="d-flex flex-column gap-3">
+      {connStatus === 'reconnecting' && (
+        <div className="alert alert-warning py-2 px-3 small mb-0" role="status">
+          Connection lost — reconnecting automatically and catching up missed balls...
+        </div>
+      )}
+
       {error && (
         <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
           {error}
@@ -138,8 +224,19 @@ export default function MatchCentre({ user, token }) {
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           <div className="d-flex align-items-center gap-2 flex-wrap">
             <span className="kb-live-pill">
-              <span className="kb-live-dot" aria-hidden="true" />
-              {match.status === 'completed' ? 'Final' : 'Live'}
+              <span
+                className="kb-live-dot"
+                style={{
+                  background:
+                    connStatus === 'reconnecting'
+                      ? '#f5b700'
+                      : connStatus === 'connecting'
+                        ? '#adb5bd'
+                        : '#ff4d4f',
+                }}
+                aria-hidden="true"
+              />
+              {statusLabel}
             </span>
             <span className="badge text-bg-light text-dark">
               {match.team_a.code} vs {match.team_b.code}
@@ -377,7 +474,9 @@ export default function MatchCentre({ user, token }) {
                           <td>
                             <div className="fw-semibold">
                               {bt.name}
-                              {!bt.out && bt.name === match.striker && inn.innings === match.innings ? ' *' : ''}
+                              {!bt.out && bt.name === match.striker && inn.innings === match.innings
+                                ? ' *'
+                                : ''}
                             </div>
                             <div className="text-secondary" style={{ fontSize: '0.72rem' }}>
                               {bt.dismissal}
@@ -396,7 +495,8 @@ export default function MatchCentre({ user, token }) {
 
                 <div className="small text-secondary mb-3">
                   Extras: <strong>{inn.extras.total}</strong>{' '}
-                  (WD {inn.extras.wide}, NB {inn.extras.noball}, B {inn.extras.bye}, LB {inn.extras.legbye})
+                  (WD {inn.extras.wide}, NB {inn.extras.noball}, B {inn.extras.bye}, LB{' '}
+                  {inn.extras.legbye})
                 </div>
 
                 <div className="table-responsive">

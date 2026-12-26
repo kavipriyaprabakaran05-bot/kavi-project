@@ -2,7 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -12,7 +12,13 @@ from app.config import load_settings
 from app.db import create_mongo_client, ensure_indexes, seed_admin
 from app.email_service import send_otp_email
 from app.matches import router as matches_router
-from app.simulator import DEMO_MATCH_ID, ensure_match_exists, run_demo_simulator
+from app.simulator import (
+    DEMO_MATCH_ID,
+    ensure_match_exists,
+    run_demo_simulator,
+    serialize_ball,
+)
+from app.ws_hub import WebSocketHub
 
 
 def create_app(
@@ -28,7 +34,13 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.settings = cfg
         app.state.send_otp_email = otp_sender or send_otp_email
-        app.state.on_ball_saved = None
+        app.state.ws_hub = WebSocketHub()
+
+        async def on_ball_saved(ball: dict) -> None:
+            # Ball is already saved in MongoDB before this hook runs.
+            app.state.ws_hub.broadcast(ball["matchId"], ball)
+
+        app.state.on_ball_saved = on_ball_saved
 
         mongo_client = None
         if db is not None:
@@ -60,7 +72,7 @@ def create_app(
             if mongo_client is not None:
                 await mongo_client.close()
 
-    app = FastAPI(title="Krikbuzz Live", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Krikbuzz Live", version="0.3.0", lifespan=lifespan)
 
     if cfg.cors_origins:
         app.add_middleware(
@@ -74,6 +86,31 @@ def create_app(
     @app.get("/api/health")
     async def health():
         return {"status": "ok"}
+
+    @app.websocket("/ws")
+    async def websocket_endpoint(
+        websocket: WebSocket,
+        matchId: str = Query(default=DEMO_MATCH_ID),
+        since: str | None = Query(default=None),
+    ):
+        parsed_since: int | None = None
+        if since is not None and since != "":
+            try:
+                parsed_since = int(since)
+            except ValueError:
+                await websocket.close(code=1008, reason="Invalid since parameter")
+                return
+            if parsed_since < 0:
+                await websocket.close(code=1008, reason="since must be >= 0")
+                return
+
+        await app.state.ws_hub.handle_connection(
+            websocket=websocket,
+            db=app.state.db,
+            match_id=matchId,
+            since=parsed_since,
+            serialize_ball_fn=serialize_ball,
+        )
 
     app.include_router(auth_router)
     app.include_router(matches_router)
