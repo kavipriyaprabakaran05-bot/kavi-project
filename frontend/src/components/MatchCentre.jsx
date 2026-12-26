@@ -1,0 +1,433 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { fetchBalls, fetchMatches, simulateBall } from '../api.js';
+
+const MATCH_ID = 'demo';
+const POLL_MS = 2000;
+
+function chipClass(ball) {
+  if (ball.is_wicket) return 'kb-ball-chip kb-ball-chip--wicket';
+  if (ball.extra_type === 'wide' || ball.extra_type === 'noball' || ball.extra_type === 'bye' || ball.extra_type === 'legbye') {
+    return 'kb-ball-chip kb-ball-chip--extra';
+  }
+  if (ball.runs_off_bat === 6) return 'kb-ball-chip kb-ball-chip--six';
+  if (ball.runs_off_bat === 4) return 'kb-ball-chip kb-ball-chip--four';
+  return 'kb-ball-chip';
+}
+
+function formatInningsLine(inn) {
+  return `${inn.runs}/${inn.wickets} (${inn.overs})`;
+}
+
+export default function MatchCentre({ user, token }) {
+  const [match, setMatch] = useState(null);
+  const [balls, setBalls] = useState([]);
+  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'scorecard'
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [simulating, setSimulating] = useState(false);
+
+  const lastSeqRef = useRef(0);
+  const seenSeqsRef = useRef(new Set());
+
+  const mergeBalls = useCallback((incoming) => {
+    if (!incoming || incoming.length === 0) return;
+    const fresh = [];
+    for (const b of incoming) {
+      if (!seenSeqsRef.current.has(b.seq)) {
+        seenSeqsRef.current.add(b.seq);
+        fresh.push(b);
+      }
+      if (b.seq > lastSeqRef.current) {
+        lastSeqRef.current = b.seq;
+      }
+    }
+    if (fresh.length === 0) return;
+    setBalls((prev) => {
+      const combined = [...prev, ...fresh];
+      combined.sort((a, b) => b.seq - a.seq);
+      return combined.slice(0, 80);
+    });
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      const [matchResp, ballsResp] = await Promise.all([
+        fetchMatches(),
+        fetchBalls(MATCH_ID, lastSeqRef.current),
+      ]);
+      const found =
+        (matchResp.matches || []).find((m) => m.matchId === MATCH_ID) ||
+        matchResp.matches?.[0] ||
+        null;
+      setMatch(found);
+      mergeBalls(ballsResp.balls || []);
+      setError('');
+    } catch (err) {
+      setError(err.message || 'Could not load live match data.');
+    } finally {
+      setLoading(false);
+    }
+  }, [mergeBalls]);
+
+  useEffect(() => {
+    refresh();
+    const id = window.setInterval(refresh, POLL_MS);
+    return () => window.clearInterval(id);
+  }, [refresh]);
+
+  async function handleSimulate() {
+    setSimulating(true);
+    setError('');
+    try {
+      const res = await simulateBall(MATCH_ID, token);
+      if (res.ball) mergeBalls([res.ball]);
+      if (res.match) setMatch(res.match);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSimulating(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="card kb-home-card bg-white p-4 text-center">
+        <div className="spinner-border text-success mx-auto mb-2" role="status" />
+        <div className="small text-secondary">Loading live match centre...</div>
+      </div>
+    );
+  }
+
+  if (!match) {
+    return (
+      <div className="alert alert-warning" role="alert">
+        {error || 'No live match found yet.'}
+      </div>
+    );
+  }
+
+  const inningsList = match.innings_scores || [];
+  const activeInnings =
+    inningsList.find((i) => i.innings === match.innings) ||
+    inningsList[inningsList.length - 1];
+  const strikerStats = activeInnings?.batters?.find((b) => b.name === match.striker);
+  const nonStrikerStats = activeInnings?.batters?.find((b) => b.name === match.non_striker);
+  const bowlerStats = activeInnings?.bowlers?.find((b) => b.name === match.current_bowler);
+
+  // Feed shows the current cycle's deliveries newest-first.
+  const currentCycleBalls = balls.filter((b) => b.cycle === match.cycle);
+  const overChips = activeInnings?.current_over_balls || [];
+
+  const requiredRuns =
+    match.target != null ? Math.max(0, match.target - match.runs) : null;
+  const ballsLeft =
+    activeInnings != null
+      ? Math.max(0, match.max_overs * 6 - (activeInnings.legal_balls || 0))
+      : null;
+
+  return (
+    <div className="d-flex flex-column gap-3">
+      {error && (
+        <div className="alert alert-danger py-2 px-3 small mb-0" role="alert">
+          {error}
+        </div>
+      )}
+
+      {/* Hero Scoreboard */}
+      <section className="kb-hero-score p-3 p-sm-4" aria-label="Live scoreboard">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <span className="kb-live-pill">
+              <span className="kb-live-dot" aria-hidden="true" />
+              {match.status === 'completed' ? 'Final' : 'Live'}
+            </span>
+            <span className="badge text-bg-light text-dark">
+              {match.team_a.code} vs {match.team_b.code}
+            </span>
+            <span className="small opacity-75">
+              Cycle #{match.cycle} &middot; {match.max_overs}-over match
+            </span>
+          </div>
+
+          {user.role === 'admin' && (
+            <button
+              type="button"
+              className="btn btn-warning btn-sm fw-semibold"
+              onClick={handleSimulate}
+              disabled={simulating}
+            >
+              {simulating ? 'Simulating...' : 'Simulate ball'}
+            </button>
+          )}
+        </div>
+
+        <div className="row g-3 align-items-end">
+          <div className="col-12 col-sm-7">
+            <div className="small text-uppercase opacity-75 fw-semibold">
+              {match.batting_team} batting &middot; Innings {match.innings}
+            </div>
+            <div className="display-5 fw-bold mb-1" aria-live="polite">
+              {match.runs}/{match.wickets}
+              <span className="fs-5 fw-normal opacity-75 ms-2">
+                ({match.overs}/{match.max_overs} ov)
+              </span>
+            </div>
+            <div className="d-flex flex-wrap gap-3 small opacity-90">
+              <span>CRR: <strong>{Number(match.run_rate).toFixed(2)}</strong></span>
+              {match.target != null && (
+                <span>
+                  Target: <strong>{match.target}</strong>
+                </span>
+              )}
+              {match.innings === 2 && match.status !== 'completed' && requiredRuns != null && (
+                <span>
+                  Need <strong>{requiredRuns}</strong> off <strong>{ballsLeft}</strong> ball(s)
+                </span>
+              )}
+            </div>
+            {match.result && (
+              <div className="mt-2 badge text-bg-warning text-dark fs-6">
+                {match.result}
+              </div>
+            )}
+          </div>
+
+          <div className="col-12 col-sm-5">
+            {inningsList.length > 0 && (
+              <div className="kb-crease-box small">
+                {inningsList.map((inn) => (
+                  <div
+                    key={inn.innings}
+                    className="d-flex justify-content-between align-items-center"
+                  >
+                    <span className="fw-semibold">
+                      {inn.batting_team} (Inn {inn.innings})
+                    </span>
+                    <span>{formatInningsLine(inn)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Active crease strip */}
+        <div className="row g-2 mt-3">
+          <div className="col-12 col-md-4">
+            <div className="kb-crease-box small h-100">
+              <div className="opacity-75 text-uppercase" style={{ fontSize: '0.68rem' }}>
+                Striker *
+              </div>
+              <div className="d-flex justify-content-between">
+                <span className="fw-semibold">{match.striker}</span>
+                <span>
+                  {strikerStats ? `${strikerStats.runs} (${strikerStats.balls})` : '0 (0)'}
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="col-12 col-md-4">
+            <div className="kb-crease-box small h-100">
+              <div className="opacity-75 text-uppercase" style={{ fontSize: '0.68rem' }}>
+                Non-striker
+              </div>
+              <div className="d-flex justify-content-between">
+                <span className="fw-semibold">{match.non_striker}</span>
+                <span>
+                  {nonStrikerStats
+                    ? `${nonStrikerStats.runs} (${nonStrikerStats.balls})`
+                    : '0 (0)'}
+                </span>
+              </div>
+            </div>
+          </div>
+          <div className="col-12 col-md-4">
+            <div className="kb-crease-box small h-100">
+              <div className="opacity-75 text-uppercase" style={{ fontSize: '0.68rem' }}>
+                Bowler
+              </div>
+              <div className="d-flex justify-content-between">
+                <span className="fw-semibold">{match.current_bowler}</span>
+                <span>
+                  {bowlerStats
+                    ? `${bowlerStats.wickets}/${bowlerStats.runs} (${bowlerStats.overs})`
+                    : '0/0 (0.0)'}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* This over chip strip */}
+      <section className="card kb-home-card bg-white p-3" aria-label="Current over">
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <span className="small fw-bold text-uppercase text-secondary">
+              Over {match.over}
+            </span>
+            {overChips.length === 0 ? (
+              <span className="small text-secondary">Waiting for first ball...</span>
+            ) : (
+              overChips.map((c, idx) => (
+                <span
+                  key={`${c.seq ?? idx}`}
+                  className={chipClass({
+                    is_wicket: c.is_wicket,
+                    extra_type: c.extra_type,
+                    runs_off_bat: c.runs,
+                  })}
+                  title={c.label}
+                >
+                  {c.label}
+                </span>
+              ))
+            )}
+          </div>
+          <span className="small text-secondary">Seq #{match.last_seq}</span>
+        </div>
+      </section>
+
+      {/* Tabs: Live Feed / Scorecard */}
+      <div className="card kb-home-card bg-white p-3">
+        <div
+          className="nav nav-pills kb-section-tabs bg-light rounded-3 p-1 mb-3"
+          role="tablist"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'feed'}
+            className={`nav-link flex-fill py-2 ${activeTab === 'feed' ? 'active' : ''}`}
+            onClick={() => setActiveTab('feed')}
+          >
+            Ball-by-ball feed ({currentCycleBalls.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'scorecard'}
+            className={`nav-link flex-fill py-2 ${activeTab === 'scorecard' ? 'active' : ''}`}
+            onClick={() => setActiveTab('scorecard')}
+          >
+            Full scorecard
+          </button>
+        </div>
+
+        {activeTab === 'feed' ? (
+          currentCycleBalls.length === 0 ? (
+            <div className="text-center text-secondary py-4 small">
+              Waiting for the next delivery...
+            </div>
+          ) : (
+            <div className="kb-feed-scroll">
+              {currentCycleBalls.map((b) => (
+                <div
+                  key={b.seq}
+                  className="kb-ball-row py-2 d-flex align-items-center gap-3"
+                >
+                  <div className="text-center" style={{ minWidth: '46px' }}>
+                    <div className="fw-bold small">{b.over_label.split(' ')[0]}</div>
+                    <div className="text-secondary" style={{ fontSize: '0.68rem' }}>
+                      #{b.seq}
+                    </div>
+                  </div>
+                  <span className={chipClass(b)}>{b.label}</span>
+                  <div className="flex-grow-1 min-w-0">
+                    <div className="small fw-semibold text-truncate">
+                      {b.bowler} to {b.batter}
+                    </div>
+                    <div className="small text-secondary">{b.description}</div>
+                  </div>
+                  <div className="text-end small fw-semibold" style={{ minWidth: '34px' }}>
+                    +{b.total_runs}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : (
+          <div className="d-flex flex-column gap-4">
+            {inningsList.map((inn) => (
+              <div key={inn.innings}>
+                <div className="d-flex justify-content-between align-items-center mb-2">
+                  <h2 className="h6 fw-bold mb-0">
+                    Innings {inn.innings}: {inn.batting_team_name} ({inn.batting_team})
+                  </h2>
+                  <span className="badge text-bg-success">
+                    {formatInningsLine(inn)} &middot; RR {Number(inn.run_rate).toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="table-responsive mb-2">
+                  <table className="table table-sm table-striped align-middle mb-0 small">
+                    <thead>
+                      <tr>
+                        <th>Batter</th>
+                        <th className="text-end">R</th>
+                        <th className="text-end">B</th>
+                        <th className="text-end">4s</th>
+                        <th className="text-end">6s</th>
+                        <th className="text-end">SR</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {inn.batters.map((bt) => (
+                        <tr key={bt.name}>
+                          <td>
+                            <div className="fw-semibold">
+                              {bt.name}
+                              {!bt.out && bt.name === match.striker && inn.innings === match.innings ? ' *' : ''}
+                            </div>
+                            <div className="text-secondary" style={{ fontSize: '0.72rem' }}>
+                              {bt.dismissal}
+                            </div>
+                          </td>
+                          <td className="text-end fw-semibold">{bt.runs}</td>
+                          <td className="text-end">{bt.balls}</td>
+                          <td className="text-end">{bt.fours}</td>
+                          <td className="text-end">{bt.sixes}</td>
+                          <td className="text-end">{Number(bt.strike_rate).toFixed(1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="small text-secondary mb-3">
+                  Extras: <strong>{inn.extras.total}</strong>{' '}
+                  (WD {inn.extras.wide}, NB {inn.extras.noball}, B {inn.extras.bye}, LB {inn.extras.legbye})
+                </div>
+
+                <div className="table-responsive">
+                  <table className="table table-sm table-striped align-middle mb-0 small">
+                    <thead>
+                      <tr>
+                        <th>Bowler</th>
+                        <th className="text-end">O</th>
+                        <th className="text-end">R</th>
+                        <th className="text-end">W</th>
+                        <th className="text-end">Econ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {inn.bowlers.map((bw) => (
+                        <tr key={bw.name}>
+                          <td className="fw-semibold">{bw.name}</td>
+                          <td className="text-end">{bw.overs}</td>
+                          <td className="text-end">{bw.runs}</td>
+                          <td className="text-end fw-semibold">{bw.wickets}</td>
+                          <td className="text-end">{Number(bw.economy).toFixed(2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

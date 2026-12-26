@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.config import Settings
@@ -14,11 +14,25 @@ def create_mongo_client(settings: Settings) -> AsyncMongoClient:
 
 
 async def ensure_indexes(db) -> None:
-    """Create all MongoDB indexes required for Phase 1."""
+    """Create all MongoDB indexes required for Phases 1 and 2."""
     await db.users.create_index("email", unique=True)
     await db.otps.create_index("email", unique=True)
     # MongoDB removes OTP documents once expires_at passes (code also checks expiry).
     await db.otps.create_index("expires_at", expireAfterSeconds=0)
+    # Unique delivery sequence per match; never resets across simulator cycles.
+    await db.balls.create_index([("matchId", 1), ("seq", 1)], unique=True)
+    await db.balls.create_index([("matchId", 1), ("cycle", 1), ("seq", 1)])
+
+
+async def next_seq(db, match_id: str) -> int:
+    """Atomically increment and return the next delivery sequence number for a match."""
+    doc = await db.counters.find_one_and_update(
+        {"_id": f"ball_seq:{match_id}"},
+        {"$inc": {"seq": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return int(doc["seq"])
 
 
 async def seed_admin(db, settings: Settings) -> None:

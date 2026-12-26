@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from app.auth import router as auth_router
 from app.config import load_settings
 from app.db import create_mongo_client, ensure_indexes, seed_admin
 from app.email_service import send_otp_email
+from app.matches import router as matches_router
+from app.simulator import DEMO_MATCH_ID, ensure_match_exists, run_demo_simulator
 
 
 def create_app(
@@ -17,6 +20,7 @@ def create_app(
     settings=None,
     db=None,
     otp_sender=None,
+    start_simulator: bool = True,
 ) -> FastAPI:
     cfg = settings or load_settings()
 
@@ -24,26 +28,39 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.settings = cfg
         app.state.send_otp_email = otp_sender or send_otp_email
+        app.state.on_ball_saved = None
 
         mongo_client = None
         if db is not None:
             app.state.db = db
-            await ensure_indexes(app.state.db)
-            await seed_admin(app.state.db, cfg)
         else:
             mongo_client = create_mongo_client(cfg)
             app.state.mongo_client = mongo_client
             app.state.db = mongo_client[cfg.mongodb_db]
-            await ensure_indexes(app.state.db)
-            await seed_admin(app.state.db, cfg)
+
+        await ensure_indexes(app.state.db)
+        await seed_admin(app.state.db, cfg)
+        await ensure_match_exists(app.state.db, DEMO_MATCH_ID)
+
+        stop_event = asyncio.Event()
+        sim_task = None
+        if start_simulator:
+            sim_task = asyncio.create_task(run_demo_simulator(app, stop_event))
 
         try:
             yield
         finally:
+            stop_event.set()
+            if sim_task is not None:
+                sim_task.cancel()
+                try:
+                    await sim_task
+                except asyncio.CancelledError:
+                    pass
             if mongo_client is not None:
                 await mongo_client.close()
 
-    app = FastAPI(title="Krikbuzz Live", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Krikbuzz Live", version="0.2.0", lifespan=lifespan)
 
     if cfg.cors_origins:
         app.add_middleware(
@@ -59,6 +76,7 @@ def create_app(
         return {"status": "ok"}
 
     app.include_router(auth_router)
+    app.include_router(matches_router)
 
     # Serve the built React app in production (one Docker service).
     static_dir = Path(cfg.static_dir) if cfg.static_dir else None

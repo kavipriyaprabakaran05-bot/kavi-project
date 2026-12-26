@@ -72,3 +72,18 @@ export function verifyOtp(email, otp) {
 export function fetchMe(token) {
   return requestJson('/api/auth/me', { token });
 }
+
+export function fetchMatches() {
+  return requestJson('/api/matches');
+}
+
+export function fetchBalls(matchId, since = 0) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/balls?since=${since}`);
+}
+
+export function simulateBall(matchId, token) {
+  return requestJson(`/api/matches/${encodeURIComponent(matchId)}/simulate`, {
+    method: 'POST',
+    token,
+  });
+}

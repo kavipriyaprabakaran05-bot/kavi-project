@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { fetchMe, resendOtp } from './api.js';
 import AuthScreen from './components/AuthScreen.jsx';
+import MatchCentre from './components/MatchCentre.jsx';
 import OtpScreen from './components/OtpScreen.jsx';
 
 const TOKEN_STORAGE_KEY = 'krikbuzz_token';
@@ -133,17 +134,8 @@ export default function App() {
         </div>
       </header>
 
-      <main className="container py-4 flex-grow-1">
-        <div className="card kb-home-card bg-white p-4">
-          <h1 className="h4 fw-bold mb-2">Welcome, {user.name}</h1>
-          <p className="text-secondary mb-3">
-            Your email <strong>{user.email}</strong> is verified and your account is ready.
-          </p>
-          <div className="alert alert-success mb-0" role="status">
-            Authentication &amp; OTP verification are live. The live scoreboard and ball feed
-            will be added in Phase 2.
-          </div>
-        </div>
+      <main className="container py-3 py-sm-4 flex-grow-1">
+        <MatchCentre user={user} token={token} />
       </main>
     </div>
   );

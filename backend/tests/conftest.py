@@ -30,6 +30,25 @@ def _matches(doc: dict, filt: dict) -> bool:
     return True
 
 
+class FakeCursor:
+    def __init__(self, docs: list[dict]):
+        self._docs = docs
+
+    def sort(self, key: str, direction: int = 1):
+        self._docs.sort(key=lambda d: d.get(key, 0), reverse=(direction < 0))
+        return self
+
+    def __aiter__(self):
+        self._iter = iter(self._docs)
+        return self
+
+    async def __anext__(self):
+        try:
+            return deepcopy(next(self._iter))
+        except StopIteration:
+            raise StopAsyncIteration
+
+
 class FakeCollection:
     """Minimal async MongoDB collection double supporting unique indexes and atomic updates."""
 
@@ -41,19 +60,26 @@ class FakeCollection:
         self.indexes.append({"keys": keys, **kwargs})
         return str(keys)
 
+    def _index_key_tuple(self, keys, doc: dict):
+        if isinstance(keys, str):
+            return (doc.get(keys),)
+        return tuple(doc.get(field) for field, _ in keys)
+
     def _check_unique(self, doc: dict, exclude_idx: int | None = None) -> None:
         for idx_spec in self.indexes:
             if not idx_spec.get("unique"):
                 continue
-            key = idx_spec["keys"]
-            if not isinstance(key, str):
-                continue
-            val = doc.get(key)
+            keys = idx_spec["keys"]
+            candidate = self._index_key_tuple(keys, doc)
             for i, existing in enumerate(self.docs):
                 if i == exclude_idx:
                     continue
-                if existing.get(key) == val:
-                    raise DuplicateKeyError(f"Duplicate key on {key}")
+                if self._index_key_tuple(keys, existing) == candidate:
+                    raise DuplicateKeyError(f"Duplicate key on {keys}")
+
+    def find(self, filt: dict):
+        matched = [deepcopy(d) for d in self.docs if _matches(d, filt)]
+        return FakeCursor(matched)
 
     async def find_one(self, filt: dict):
         for doc in self.docs:
@@ -68,26 +94,27 @@ class FakeCollection:
         self.docs.append(new_doc)
         return SimpleNamespace(inserted_id=new_doc["_id"])
 
+    def _apply_update(self, doc: dict, update: dict, is_insert: bool = False) -> None:
+        if "$set" in update:
+            doc.update(deepcopy(update["$set"]))
+        if is_insert and "$setOnInsert" in update:
+            doc.update(deepcopy(update["$setOnInsert"]))
+        if "$inc" in update:
+            for k, v in update["$inc"].items():
+                doc[k] = doc.get(k, 0) + v
+
     async def update_one(self, filt: dict, update: dict, upsert: bool = False):
         for i, doc in enumerate(self.docs):
             if _matches(doc, filt):
                 updated = deepcopy(doc)
-                if "$set" in update:
-                    updated.update(deepcopy(update["$set"]))
-                if "$inc" in update:
-                    for k, v in update["$inc"].items():
-                        updated[k] = updated.get(k, 0) + v
+                self._apply_update(updated, update, is_insert=False)
                 self._check_unique(updated, exclude_idx=i)
                 self.docs[i] = updated
                 return SimpleNamespace(matched_count=1, modified_count=1)
         if upsert:
             new_doc = deepcopy({k: v for k, v in filt.items() if not isinstance(v, dict)})
+            self._apply_update(new_doc, update, is_insert=True)
             new_doc.setdefault("_id", ObjectId())
-            if "$set" in update:
-                new_doc.update(deepcopy(update["$set"]))
-            if "$inc" in update:
-                for k, v in update["$inc"].items():
-                    new_doc[k] = new_doc.get(k, 0) + v
             self._check_unique(new_doc)
             self.docs.append(new_doc)
             return SimpleNamespace(matched_count=0, modified_count=0, upserted_id=new_doc["_id"])
@@ -97,20 +124,24 @@ class FakeCollection:
         self,
         filt: dict,
         update: dict,
+        upsert: bool = False,
         return_document=ReturnDocument.BEFORE,
     ):
         for i, doc in enumerate(self.docs):
             if _matches(doc, filt):
                 before = deepcopy(doc)
                 updated = deepcopy(doc)
-                if "$set" in update:
-                    updated.update(deepcopy(update["$set"]))
-                if "$inc" in update:
-                    for k, v in update["$inc"].items():
-                        updated[k] = updated.get(k, 0) + v
+                self._apply_update(updated, update, is_insert=False)
                 self._check_unique(updated, exclude_idx=i)
                 self.docs[i] = updated
                 return deepcopy(updated if return_document == ReturnDocument.AFTER else before)
+        if upsert:
+            new_doc = deepcopy({k: v for k, v in filt.items() if not isinstance(v, dict)})
+            self._apply_update(new_doc, update, is_insert=True)
+            new_doc.setdefault("_id", ObjectId())
+            self._check_unique(new_doc)
+            self.docs.append(new_doc)
+            return deepcopy(new_doc if return_document == ReturnDocument.AFTER else None)
         return None
 
     async def delete_one(self, filt: dict):
@@ -125,6 +156,9 @@ class FakeDB:
     def __init__(self):
         self.users = FakeCollection()
         self.otps = FakeCollection()
+        self.matches = FakeCollection()
+        self.balls = FakeCollection()
+        self.counters = FakeCollection()
 
 
 @pytest.fixture
@@ -162,7 +196,12 @@ async def app_client(test_settings, fake_db, sent_otps):
     async def fake_sender(email: str, name: str, otp: str, settings: Settings):
         sent_otps.append({"email": email, "name": name, "otp": otp})
 
-    app = create_app(settings=test_settings, db=fake_db, otp_sender=fake_sender)
+    app = create_app(
+        settings=test_settings,
+        db=fake_db,
+        otp_sender=fake_sender,
+        start_simulator=False,
+    )
     async with app.router.lifespan_context(app):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
