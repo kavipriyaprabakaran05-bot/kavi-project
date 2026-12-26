@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchChatHistory, fetchMatches, simulateBall } from '../api.js';
+import useVoiceCommentary from '../useVoiceCommentary.js';
 import AskPanel from './AskPanel.jsx';
 import ChatPanel from './ChatPanel.jsx';
 import PredictionsPanel from './PredictionsPanel.jsx';
@@ -48,6 +49,12 @@ export default function MatchCentre({ user, token }) {
   const seenSeqsRef = useRef(new Set());
   const seenChatIdsRef = useRef(new Set());
   const refreshTimerRef = useRef(null);
+  const voice = useVoiceCommentary();
+  const voiceEnabledRef = useRef(false);
+
+  useEffect(() => {
+    voiceEnabledRef.current = voice.enabled;
+  }, [voice.enabled]);
 
   const mergeBall = useCallback((incoming) => {
     if (!incoming || incoming.seq == null) return false;
@@ -114,6 +121,24 @@ export default function MatchCentre({ user, token }) {
       })
       .catch(() => {});
 
+    async function initAndConnect() {
+      // On first mount, replay only the latest 40 balls so high-seq matches load fast.
+      if (lastSeqRef.current === 0) {
+        try {
+          const resp = await fetchMatches();
+          const found =
+            (resp.matches || []).find((m) => m.matchId === MATCH_ID) ||
+            resp.matches?.[0];
+          if (found && found.last_seq > 40) {
+            lastSeqRef.current = found.last_seq - 40;
+          }
+        } catch {
+          // Fall back to since=0
+        }
+      }
+      connect();
+    }
+
     function connect() {
       if (!active) return;
       const since = lastSeqRef.current;
@@ -147,6 +172,9 @@ export default function MatchCentre({ user, token }) {
             ...prev,
             [msg.seq]: { text: msg.text, source: msg.source || 'template' },
           }));
+          if (voiceEnabledRef.current) {
+            voice.speak(msg.text);
+          }
         } else if (msg.type === 'chat') {
           mergeChatMessage(msg);
         } else if (msg.type === 'leaderboard') {
@@ -166,7 +194,7 @@ export default function MatchCentre({ user, token }) {
       };
     }
 
-    connect();
+    initAndConnect();
 
     return () => {
       active = false;
@@ -177,7 +205,7 @@ export default function MatchCentre({ user, token }) {
       }
       if (ws) ws.close();
     };
-  }, [mergeBall, mergeChatMessage, refreshMatch, scheduleMatchRefresh]);
+  }, [mergeBall, mergeChatMessage, refreshMatch, scheduleMatchRefresh, voice.speak]);
 
   async function handleSimulate() {
     setSimulating(true);
@@ -286,16 +314,29 @@ export default function MatchCentre({ user, token }) {
             </span>
           </div>
 
-          {user.role === 'admin' && (
-            <button
-              type="button"
-              className="btn btn-warning btn-sm fw-semibold"
-              onClick={handleSimulate}
-              disabled={simulating}
-            >
-              {simulating ? 'Simulating...' : 'Simulate ball'}
-            </button>
-          )}
+          <div className="d-flex gap-2 align-items-center">
+            {voice.supported && (
+              <button
+                type="button"
+                className={`btn btn-sm fw-semibold ${
+                  voice.enabled ? 'btn-warning text-dark' : 'btn-outline-light'
+                }`}
+                onClick={voice.toggle}
+              >
+                {voice.enabled ? 'Voice ON' : 'Voice OFF'}
+              </button>
+            )}
+            {user.role === 'admin' && (
+              <button
+                type="button"
+                className="btn btn-warning btn-sm fw-semibold"
+                onClick={handleSimulate}
+                disabled={simulating}
+              >
+                {simulating ? 'Simulating...' : 'Simulate ball'}
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="row g-3 align-items-end">
@@ -478,8 +519,19 @@ export default function MatchCentre({ user, token }) {
                         </div>
                       )}
                     </div>
-                    <div className="text-end small fw-semibold pt-1" style={{ minWidth: '34px' }}>
-                      +{b.total_runs}
+                    <div className="text-end small fw-semibold pt-1 d-flex flex-column align-items-end gap-1" style={{ minWidth: '54px' }}>
+                      <span>+{b.total_runs}</span>
+                      {voice.supported && (
+                        <button
+                          type="button"
+                          className="btn btn-outline-secondary btn-sm py-0 px-1"
+                          style={{ fontSize: '0.68rem' }}
+                          onClick={() => voice.speak(comm?.text || b.description)}
+                          aria-label="Play voice commentary"
+                        >
+                          Listen
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

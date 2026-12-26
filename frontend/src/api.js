@@ -99,6 +99,20 @@ export function fetchRealFixture(fixtureId) {
   return requestJson(`/api/real/fixtures/${encodeURIComponent(fixtureId)}`);
 }
 
+export function fetchRealCommentary(fixtureId, limit = 6) {
+  return requestJson(`/api/real/fixtures/${encodeURIComponent(fixtureId)}/commentary`, {
+    method: 'POST',
+    body: { limit },
+  });
+}
+
+export function askRealFixture(fixtureId, question) {
+  return requestJson(`/api/real/fixtures/${encodeURIComponent(fixtureId)}/ask`, {
+    method: 'POST',
+    body: { question },
+  });
+}
+
 export function submitPrediction(matchId, { innings, over, bucket }, token) {
   return requestJson(`/api/matches/${encodeURIComponent(matchId)}/predictions`, {
     method: 'POST',

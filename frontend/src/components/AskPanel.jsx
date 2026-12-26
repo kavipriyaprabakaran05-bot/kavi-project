@@ -10,7 +10,7 @@ const SUGGESTIONS = [
   'Who will win?',
 ];
 
-export default function AskPanel({ matchId }) {
+export default function AskPanel({ matchId, askFn = null }) {
   const [question, setQuestion] = useState('');
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -22,7 +22,7 @@ export default function AskPanel({ matchId }) {
     setError('');
     setLoading(true);
     try {
-      const resp = await askMatch(matchId, q);
+      const resp = askFn ? await askFn(q) : await askMatch(matchId, q);
       setHistory((prev) => [
         { id: Date.now(), question: q, answer: resp.answer },
         ...prev.slice(0, 14),

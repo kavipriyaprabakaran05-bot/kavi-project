@@ -151,6 +151,77 @@ def _serialize_prediction(doc: dict) -> dict:
     }
 
 
+async def _resolve_match_context(db, match_id: str, settings):
+    """Return (cycle, open_target, finished_over_runs) for either demo or real-{fixture_id}."""
+    if match_id.startswith("real-"):
+        raw_id = match_id[5:]
+        if not raw_id.isdigit():
+            raise HTTPException(status_code=400, detail="Invalid real match id")
+        from app.sportmonks import fetch_normalized_real_fixture
+
+        full = await fetch_normalized_real_fixture(int(raw_id), settings)
+        all_balls = full["all_balls"]
+        open_t = full["open_target"]
+        open_tuple = (int(open_t["innings"]), int(open_t["over"])) if open_t else None
+
+        grouped: dict[tuple[int, int], list[dict]] = {}
+        for b in all_balls:
+            key = (int(b["innings"]), int(b["over"]))
+            grouped.setdefault(key, []).append(b)
+
+        finished: dict[tuple[int, int], int] = {}
+        for (inn_num, over_num), over_balls in grouped.items():
+            legal_count = sum(1 for b in over_balls if b.get("is_legal", True))
+            if legal_count >= 6:
+                finished[(inn_num, over_num)] = sum(
+                    int(b.get("total_runs", 0)) for b in over_balls
+                )
+        return 1, open_tuple, finished
+
+    match_doc = await ensure_match_exists(db, match_id)
+    cycle = int(match_doc.get("cycle", 1))
+    cycle_balls = await load_cycle_balls(db, match_id, cycle)
+    return (
+        cycle,
+        get_open_prediction_target(match_doc, cycle_balls),
+        completed_over_runs(match_doc, cycle_balls),
+    )
+
+
+async def _score_finished_overs(
+    db, match_id: str, cycle: int, finished: dict[tuple[int, int], int]
+) -> int:
+    if not finished:
+        return 0
+    cursor = db.predictions.find(
+        {"matchId": match_id, "cycle": cycle, "scored": False}
+    )
+    unscored = [doc async for doc in cursor]
+    updated_count = 0
+    for pred in unscored:
+        key = (int(pred["innings"]), int(pred["over"]))
+        if key not in finished:
+            continue
+        actual_runs = finished[key]
+        actual_bucket = runs_to_bucket(actual_runs)
+        points = score_prediction(pred["bucket"], actual_bucket)
+        res = await db.predictions.update_one(
+            {"_id": pred["_id"], "scored": False},
+            {
+                "$set": {
+                    "scored": True,
+                    "actual_runs": actual_runs,
+                    "actual_bucket": actual_bucket,
+                    "points": points,
+                    "scored_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+        if res.modified_count == 1:
+            updated_count += 1
+    return updated_count
+
+
 @router.post("/{match_id}/predictions", status_code=status.HTTP_201_CREATED)
 async def create_prediction(
     match_id: str,
@@ -160,11 +231,9 @@ async def create_prediction(
 ):
     """Submit a next-over run bucket prediction. Locked or duplicate over -> 409."""
     db = request.app.state.db
-    match_doc = await ensure_match_exists(db, match_id)
-    cycle = int(match_doc.get("cycle", 1))
-    cycle_balls = await load_cycle_balls(db, match_id, cycle)
-
-    open_target = get_open_prediction_target(match_doc, cycle_balls)
+    cycle, open_target, _ = await _resolve_match_context(
+        db, match_id, request.app.state.settings
+    )
     if open_target is None or (body.innings, body.over) != open_target:
         msg = (
             "No upcoming over is currently open for predictions."
@@ -206,10 +275,10 @@ async def get_my_predictions(
 ):
     """Return the signed-in user's predictions for the current cycle and open target."""
     db = request.app.state.db
-    match_doc = await ensure_match_exists(db, match_id)
-    cycle = int(match_doc.get("cycle", 1))
-    cycle_balls = await load_cycle_balls(db, match_id, cycle)
-    open_target = get_open_prediction_target(match_doc, cycle_balls)
+    cycle, open_target, finished = await _resolve_match_context(
+        db, match_id, request.app.state.settings
+    )
+    await _score_finished_overs(db, match_id, cycle, finished)
 
     cursor = db.predictions.find(
         {"matchId": match_id, "cycle": cycle, "userId": str(user["_id"])}
@@ -230,13 +299,10 @@ async def get_my_predictions(
 async def get_leaderboard(match_id: str, request: Request):
     """Return the live prediction leaderboard for the current match cycle."""
     db = request.app.state.db
-    match_doc = await ensure_match_exists(db, match_id)
-    cycle = int(match_doc.get("cycle", 1))
-    cycle_balls = await load_cycle_balls(db, match_id, cycle)
-
-    # Ensure any newly completed over is scored before reading standings.
-    await score_completed_overs(db, match_doc, cycle_balls)
-    open_target = get_open_prediction_target(match_doc, cycle_balls)
+    cycle, open_target, finished = await _resolve_match_context(
+        db, match_id, request.app.state.settings
+    )
+    await _score_finished_overs(db, match_id, cycle, finished)
 
     cursor = db.predictions.find({"matchId": match_id, "cycle": cycle})
     totals: dict[str, dict] = {}

@@ -95,4 +95,46 @@ async def test_real_livescores_and_fixture_cached(monkeypatch, fake_db):
             assert rf.status_code == 200
             assert rf.json()["balls"][0]["four"] is True
             assert rf.json()["balls"][0]["batter"] == "Test Batter"
+            assert rf.json()["scorecard"][0]["fours"] == 1
             assert calls["count"] == 2
+
+            # Guarded AI commentary on real match data (works with no LLM key).
+            rc = await client.post("/api/real/fixtures/70808/commentary", json={"limit": 5})
+            assert rc.status_code == 200
+            assert "1001" in rc.json()["commentary"]
+            assert rc.json()["commentary"]["1001"]["text"]
+
+            # Ask AI strictly from real match stats (and refuses predictions).
+            ra_score = await client.post(
+                "/api/real/fixtures/70808/ask",
+                json={"question": "What is the current score?"},
+            )
+            assert ra_score.status_code == 200
+            assert "169/7" in ra_score.json()["answer"]
+
+            ra_refuse = await client.post(
+                "/api/real/fixtures/70808/ask",
+                json={"question": "Who will win?"},
+            )
+            assert "only answer factual" in ra_refuse.json()["answer"].lower()
+
+            # Predictions work on real matches via matchId="real-70808".
+            signup = await client.post(
+                "/api/auth/signup",
+                json={"email": "realfan@example.com", "password": "password123", "name": "RealFan"},
+            )
+            headers = {"Authorization": f"Bearer {signup.json()['token']}"}
+            open_target = rf.json()["open_target"]
+            pred = await client.post(
+                "/api/matches/real-70808/predictions",
+                json={
+                    "innings": open_target["innings"],
+                    "over": open_target["over"],
+                    "bucket": "6-10",
+                },
+                headers=headers,
+            )
+            assert pred.status_code == 201
+            lb = await client.get("/api/matches/real-70808/leaderboard")
+            assert lb.status_code == 200
+            assert lb.json()["leaderboard"][0]["name"] == "RealFan"

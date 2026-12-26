@@ -165,7 +165,7 @@ export default function App() {
         {feedMode === 'demo' ? (
           <MatchCentre user={user} token={token} />
         ) : (
-          <RealMatches />
+          <RealMatches user={user} token={token} />
         )}
       </main>
     </div>
