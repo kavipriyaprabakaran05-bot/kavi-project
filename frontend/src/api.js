@@ -34,6 +34,9 @@ async function requestJson(path, { method = 'GET', body, token } = {}) {
     if (Array.isArray(detail) && detail[0]?.msg) {
       throw new Error(detail[0].msg);
     }
+    if (!data && response.status >= 500) {
+      throw new Error('Backend server is unreachable or starting up. Please retry.');
+    }
     throw new Error(`Request failed (${response.status})`);
   }
 

@@ -185,22 +185,45 @@ if not exist "%ROOT%\frontend\node_modules" (
     echo       node_modules found.
 )
 
-:: 6. Launch Backend & Frontend in separate windows (synced to PORT from .env)
-echo [4/4] Starting Backend ^(port !API_PORT!^) and Frontend ^(port 5173^)...
+:: 6. Stop any stale processes holding the backend port or Vite port 5173
+echo [4/4] Clearing old processes on ports !API_PORT! and 5173...
+powershell -NoProfile -Command ^
+  "$ports = @(!API_PORT!, 5173); " ^
+  "foreach ($p in $ports) { " ^
+  "  $conns = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue; " ^
+  "  foreach ($c in $conns) { " ^
+  "    if ($c.OwningProcess -gt 0) { taskkill /F /T /PID $c.OwningProcess | Out-Null; Write-Host ('      Stopped process tree PID ' + $c.OwningProcess + ' on port ' + $p) } " ^
+  "  } " ^
+  "}"
+timeout /t 1 /nobreak >nul
+
+:: 7. Launch Backend & Frontend in separate windows (synced to PORT from .env)
+echo       Starting Backend ^(port !API_PORT!^) and Frontend ^(port 5173^)...
 start "Krikbuzz Live - Backend" /D "%ROOT%\backend" cmd /k ""%ROOT%\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port !API_PORT! --reload"
 start "Krikbuzz Live - Frontend" /D "%ROOT%\frontend" cmd /k "set "VITE_API_PORT=!API_PORT!" && npm run dev"
 
+:: 8. Wait until the backend health endpoint responds (up to 30s) before opening browser
+echo       Waiting for backend to connect to MongoDB Atlas...
+powershell -NoProfile -Command ^
+  "$url = 'http://127.0.0.1:!API_PORT!/api/health'; " ^
+  "for ($i = 1; $i -le 30; $i++) { " ^
+  "  try { $r = Invoke-WebRequest -Uri $url -TimeoutSec 2 -UseBasicParsing; if ($r.StatusCode -eq 200) { Write-Host ('      Backend is ready after ' + $i + 's.'); exit 0 } } catch {} " ^
+  "  Start-Sleep -Seconds 1 " ^
+  "} " ^
+  "Write-Host '[WARN] Backend did not respond within 30s. Check the Backend window for errors.'; exit 1"
+
 echo.
 echo ==================================================
-echo   Krikbuzz Live is starting!
+echo   Krikbuzz Live is ready!
 echo   Frontend : http://localhost:5173
 echo   Backend  : http://127.0.0.1:!API_PORT!/api/health
 echo   API Docs : http://127.0.0.1:!API_PORT!/docs
 echo ==================================================
 echo.
 
-timeout /t 3 /nobreak >nul
-start "" "http://localhost:5173"
+if not errorlevel 1 (
+    start "" "http://localhost:5173"
+)
 
 echo Close the Backend / Frontend windows to stop the app.
 endlocal
