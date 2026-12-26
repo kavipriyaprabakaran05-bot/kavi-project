@@ -1,0 +1,88 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.auth import router as auth_router
+from app.config import load_settings
+from app.db import create_mongo_client, ensure_indexes, seed_admin
+from app.email_service import send_otp_email
+
+
+def create_app(
+    *,
+    settings=None,
+    db=None,
+    otp_sender=None,
+) -> FastAPI:
+    cfg = settings or load_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.settings = cfg
+        app.state.send_otp_email = otp_sender or send_otp_email
+
+        mongo_client = None
+        if db is not None:
+            app.state.db = db
+            await ensure_indexes(app.state.db)
+            await seed_admin(app.state.db, cfg)
+        else:
+            mongo_client = create_mongo_client(cfg)
+            app.state.mongo_client = mongo_client
+            app.state.db = mongo_client[cfg.mongodb_db]
+            await ensure_indexes(app.state.db)
+            await seed_admin(app.state.db, cfg)
+
+        try:
+            yield
+        finally:
+            if mongo_client is not None:
+                await mongo_client.close()
+
+    app = FastAPI(title="Krikbuzz Live", version="0.1.0", lifespan=lifespan)
+
+    if cfg.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cfg.cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    @app.get("/api/health")
+    async def health():
+        return {"status": "ok"}
+
+    app.include_router(auth_router)
+
+    # Serve the built React app in production (one Docker service).
+    static_dir = Path(cfg.static_dir) if cfg.static_dir else None
+    if static_dir and static_dir.is_dir():
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+        index_file = static_dir / "index.html"
+
+        @app.get("/{full_path:path}")
+        async def serve_spa(full_path: str):
+            if full_path.startswith("api/") or full_path == "api":
+                raise HTTPException(status_code=404, detail="Not found")
+            candidate = (static_dir / full_path).resolve()
+            if (
+                full_path
+                and candidate.is_file()
+                and static_dir.resolve() in candidate.parents
+            ):
+                return FileResponse(candidate)
+            return FileResponse(index_file)
+
+    return app
+
+
+app = create_app()

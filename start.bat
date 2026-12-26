@@ -1,0 +1,174 @@
+@echo off
+setlocal EnableExtensions EnableDelayedExpansion
+
+title Krikbuzz Live - Launcher
+set "ROOT=%~dp0"
+if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
+
+echo ==================================================
+echo   Krikbuzz Live - Full Stack Startup
+echo ==================================================
+echo.
+
+:: 1. Ensure .env exists
+if not exist "%ROOT%\.env" (
+    if exist "%ROOT%\.env.example" (
+        copy "%ROOT%\.env.example" "%ROOT%\.env" >nul
+        echo [SETUP] Created .env from .env.example.
+        echo [ACTION] Open .env and fill in MONGODB_URI, JWT_SECRET,
+        echo          ADMIN_EMAIL, ADMIN_PASSWORD, and BREVO_API_KEY
+        echo          before running start.bat again.
+        echo.
+        pause
+        exit /b 1
+    ) else (
+        echo [ERROR] Neither .env nor .env.example was found.
+        pause
+        exit /b 1
+    )
+)
+
+:: 2. Read MONGODB_URI from .env (ignores comments)
+set "MONGODB_URI="
+for /f "usebackq tokens=1,* delims==" %%A in ("%ROOT%\.env") do (
+    set "KEY=%%~A"
+    if /I "!KEY!"=="MONGODB_URI" (
+        set "MONGODB_URI=%%B"
+    )
+)
+
+if "!MONGODB_URI!"=="" (
+    echo [ERROR] MONGODB_URI is empty in .env.
+    echo         Set a MongoDB Atlas URI or mongodb://127.0.0.1:27017 in .env.
+    pause
+    exit /b 1
+)
+
+echo "!MONGODB_URI!" | findstr /I "<user>:<password>" >nul
+if not errorlevel 1 (
+    echo [ERROR] MONGODB_URI in .env still has placeholder text.
+    echo         Replace it with your real MongoDB Atlas URI or local URI.
+    pause
+    exit /b 1
+)
+
+:: 3. Database startup (Atlas cloud vs local mongod)
+echo [1/4] Checking database...
+echo "!MONGODB_URI!" | findstr /I "mongodb+srv://" >nul
+if not errorlevel 1 (
+    echo       Using MongoDB Atlas ^(cloud database^). No local DB process needed.
+    goto :setup_python
+)
+
+set "IS_LOCAL_MONGO=0"
+echo "!MONGODB_URI!" | findstr /I "localhost 127.0.0.1" >nul
+if not errorlevel 1 set "IS_LOCAL_MONGO=1"
+
+if "!IS_LOCAL_MONGO!"=="0" (
+    echo       Using remote MongoDB URI. Skipping local mongod startup.
+    goto :setup_python
+)
+
+:: Check if local port 27017 is already listening
+powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort 27017 -State Listen -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" >nul 2>&1
+if not errorlevel 1 (
+    echo       Local MongoDB is already running on port 27017.
+    goto :setup_python
+)
+
+:: Try starting Windows service "MongoDB" if installed
+sc query MongoDB >nul 2>&1
+if not errorlevel 1 (
+    echo       Starting Windows MongoDB service...
+    net start MongoDB
+    if errorlevel 1 (
+        echo [WARN] Could not start MongoDB service ^(try running start.bat as Administrator^).
+    ) else (
+        echo       MongoDB service started.
+        goto :setup_python
+    )
+)
+
+:: Try finding mongod.exe on PATH or standard install path
+set "MONGOD_EXE="
+for /f "delims=" %%P in ('where mongod 2^>nul') do (
+    if not defined MONGOD_EXE set "MONGOD_EXE=%%P"
+)
+if not defined MONGOD_EXE (
+    for /d %%D in ("C:\Program Files\MongoDB\Server\*") do (
+        if exist "%%D\bin\mongod.exe" set "MONGOD_EXE=%%D\bin\mongod.exe"
+    )
+)
+
+if defined MONGOD_EXE (
+    if not exist "%ROOT%\data\db" mkdir "%ROOT%\data\db"
+    echo       Starting local mongod: "!MONGOD_EXE!"
+    start "Krikbuzz Live - MongoDB" "!MONGOD_EXE!" --dbpath "%ROOT%\data\db" --bind_ip 127.0.0.1 --port 27017
+    timeout /t 2 /nobreak >nul
+) else (
+    echo [ERROR] Local MongoDB ^(mongod.exe^) is not installed on this PC.
+    echo         Options:
+    echo         1^) Use MongoDB Atlas: paste your mongodb+srv:// URI into .env
+    echo         2^) Install MongoDB Community Server locally and re-run start.bat
+    pause
+    exit /b 1
+)
+
+:setup_python
+:: 4. Python virtual environment & backend deps
+echo [2/4] Checking Python environment...
+if not exist "%ROOT%\.venv\Scripts\python.exe" (
+    echo       Creating .venv...
+    python -m venv "%ROOT%\.venv"
+    if errorlevel 1 (
+        echo [ERROR] Failed to create Python virtual environment.
+        pause
+        exit /b 1
+    )
+    echo       Installing backend requirements...
+    "%ROOT%\.venv\Scripts\pip.exe" install -r "%ROOT%\backend\requirements.txt"
+    if errorlevel 1 (
+        echo [ERROR] Failed to install backend requirements.
+        pause
+        exit /b 1
+    )
+) else (
+    echo       .venv found.
+)
+
+:: 5. Frontend node_modules
+echo [3/4] Checking frontend dependencies...
+if not exist "%ROOT%\frontend\node_modules" (
+    echo       Installing frontend packages...
+    pushd "%ROOT%\frontend"
+    call npm install
+    if errorlevel 1 (
+        popd
+        echo [ERROR] npm install failed.
+        pause
+        exit /b 1
+    )
+    popd
+) else (
+    echo       node_modules found.
+)
+
+:: 6. Launch Backend & Frontend in separate windows
+echo [4/4] Starting Backend and Frontend...
+start "Krikbuzz Live - Backend" /D "%ROOT%\backend" cmd /k ""%ROOT%\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload"
+start "Krikbuzz Live - Frontend" /D "%ROOT%\frontend" cmd /k "npm run dev"
+
+echo.
+echo ==================================================
+echo   Krikbuzz Live is starting!
+echo   Frontend : http://localhost:5173
+echo   Backend  : http://localhost:8000/api/health
+echo   API Docs : http://localhost:8000/docs
+echo ==================================================
+echo.
+
+timeout /t 3 /nobreak >nul
+start "" "http://localhost:5173"
+
+echo Close the Backend / Frontend windows to stop the app.
+endlocal

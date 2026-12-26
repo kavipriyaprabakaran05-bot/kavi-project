@@ -1,0 +1,74 @@
+const API_BASE = '';
+
+async function requestJson(path, { method = 'GET', body, token } = {}) {
+  const headers = {};
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('Network error. Please check your connection and try again.');
+  }
+
+  let data = null;
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    data = await response.json();
+  }
+
+  if (!response.ok) {
+    const detail = data?.detail;
+    if (typeof detail === 'string') {
+      throw new Error(detail);
+    }
+    if (Array.isArray(detail) && detail[0]?.msg) {
+      throw new Error(detail[0].msg);
+    }
+    throw new Error(`Request failed (${response.status})`);
+  }
+
+  return data;
+}
+
+export function login(email, password) {
+  return requestJson('/api/auth/login', {
+    method: 'POST',
+    body: { email, password },
+  });
+}
+
+export function requestSignupOtp(name, email, password) {
+  return requestJson('/api/auth/otp/request', {
+    method: 'POST',
+    body: { name, email, password },
+  });
+}
+
+export function resendOtp(email, token = null) {
+  return requestJson('/api/auth/otp/resend', {
+    method: 'POST',
+    body: { email },
+    token,
+  });
+}
+
+export function verifyOtp(email, otp) {
+  return requestJson('/api/auth/otp/verify', {
+    method: 'POST',
+    body: { email, otp },
+  });
+}
+
+export function fetchMe(token) {
+  return requestJson('/api/auth/me', { token });
+}
