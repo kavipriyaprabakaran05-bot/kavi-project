@@ -18,6 +18,7 @@ from app.simulator import (
     run_demo_simulator,
     serialize_ball,
 )
+from app.sportmonks import router as sportmonks_router
 from app.ws_hub import WebSocketHub
 
 
@@ -114,6 +115,7 @@ def create_app(
 
     app.include_router(auth_router)
     app.include_router(matches_router)
+    app.include_router(sportmonks_router)
 
     # Serve the built React app in production (one Docker service).
     static_dir = Path(cfg.static_dir) if cfg.static_dir else None

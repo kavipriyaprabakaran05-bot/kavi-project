@@ -23,6 +23,7 @@ class Settings:
     brevo_sender_name: str
     resend_api_key: str
     resend_sender_email: str
+    sportmonks_api_token: str
     cors_origins: list[str]
     static_dir: str
 
@@ -44,6 +45,7 @@ def load_settings() -> Settings:
         resend_api_key=os.getenv("RESEND_API_KEY", "").strip(),
         resend_sender_email=os.getenv("RESEND_SENDER_EMAIL", "Krikbuzz Live <onboarding@resend.dev>").strip()
         or "Krikbuzz Live <onboarding@resend.dev>",
+        sportmonks_api_token=os.getenv("SPORTMONKS_API_TOKEN", "").strip(),
         cors_origins=origins,
         static_dir=os.getenv("STATIC_DIR", "").strip(),
     )

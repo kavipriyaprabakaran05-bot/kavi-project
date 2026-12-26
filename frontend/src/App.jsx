@@ -3,6 +3,7 @@ import { fetchMe, resendOtp } from './api.js';
 import AuthScreen from './components/AuthScreen.jsx';
 import MatchCentre from './components/MatchCentre.jsx';
 import OtpScreen from './components/OtpScreen.jsx';
+import RealMatches from './components/RealMatches.jsx';
 
 const TOKEN_STORAGE_KEY = 'krikbuzz_token';
 
@@ -11,6 +12,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [otpState, setOtpState] = useState(null);
   const [booting, setBooting] = useState(true);
+  const [feedMode, setFeedMode] = useState('demo'); // 'demo' | 'real'
 
   useEffect(() => {
     let active = true;
@@ -135,7 +137,36 @@ export default function App() {
       </header>
 
       <main className="container py-3 py-sm-4 flex-grow-1">
-        <MatchCentre user={user} token={token} />
+        <div
+          className="nav nav-pills kb-section-tabs bg-white border rounded-3 p-1 mb-3"
+          role="tablist"
+          aria-label="Match source"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={feedMode === 'demo'}
+            className={`nav-link flex-fill py-2 ${feedMode === 'demo' ? 'active' : ''}`}
+            onClick={() => setFeedMode('demo')}
+          >
+            Live Demo (WS)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={feedMode === 'real'}
+            className={`nav-link flex-fill py-2 ${feedMode === 'real' ? 'active' : ''}`}
+            onClick={() => setFeedMode('real')}
+          >
+            Real Matches (Sportmonks)
+          </button>
+        </div>
+
+        {feedMode === 'demo' ? (
+          <MatchCentre user={user} token={token} />
+        ) : (
+          <RealMatches />
+        )}
       </main>
     </div>
   );

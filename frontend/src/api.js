@@ -90,3 +90,11 @@ export function simulateBall(matchId, token) {
     token,
   });
 }
+
+export function fetchRealLiveScores() {
+  return requestJson('/api/real/livescores');
+}
+
+export function fetchRealFixture(fixtureId) {
+  return requestJson(`/api/real/fixtures/${encodeURIComponent(fixtureId)}`);
+}
