@@ -28,14 +28,30 @@ if not exist "%ROOT%\.env" (
     )
 )
 
-:: 2. Read MONGODB_URI from .env (ignores comments)
+:: 2. Read key settings from .env
 set "MONGODB_URI="
+set "API_PORT=8000"
+set "JWT_SECRET="
+set "ADMIN_EMAIL="
+set "ADMIN_PASSWORD="
+set "BREVO_API_KEY="
+set "BREVO_SENDER_EMAIL="
+
 for /f "usebackq tokens=1,* delims==" %%A in ("%ROOT%\.env") do (
     set "KEY=%%~A"
-    if /I "!KEY!"=="MONGODB_URI" (
-        set "MONGODB_URI=%%B"
-    )
+    set "VAL=%%B"
+    if /I "!KEY!"=="MONGODB_URI" set "MONGODB_URI=!VAL!"
+    if /I "!KEY!"=="PORT" set "API_PORT=!VAL!"
+    if /I "!KEY!"=="JWT_SECRET" set "JWT_SECRET=!VAL!"
+    if /I "!KEY!"=="ADMIN_EMAIL" set "ADMIN_EMAIL=!VAL!"
+    if /I "!KEY!"=="ADMIN_PASSWORD" set "ADMIN_PASSWORD=!VAL!"
+    if /I "!KEY!"=="BREVO_API_KEY" set "BREVO_API_KEY=!VAL!"
+    if /I "!KEY!"=="BREVO_SENDER_EMAIL" set "BREVO_SENDER_EMAIL=!VAL!"
 )
+
+:: Trim spaces around PORT
+set "API_PORT=!API_PORT: =!"
+if "!API_PORT!"=="" set "API_PORT=8000"
 
 if "!MONGODB_URI!"=="" (
     echo [ERROR] MONGODB_URI is empty in .env.
@@ -44,7 +60,7 @@ if "!MONGODB_URI!"=="" (
     exit /b 1
 )
 
-echo "!MONGODB_URI!" | findstr /I "<user>:<password>" >nul
+echo "!MONGODB_URI!" | findstr /I "<user>:<password> <db_password>" >nul
 if not errorlevel 1 (
     echo [ERROR] MONGODB_URI in .env still has placeholder text.
     echo         Replace it with your real MongoDB Atlas URI or local URI.
@@ -52,7 +68,20 @@ if not errorlevel 1 (
     exit /b 1
 )
 
+if "!JWT_SECRET!"=="" (
+    echo [ERROR] JWT_SECRET is empty in .env.
+    pause
+    exit /b 1
+)
+
+:: Warn about optional/phase-specific missing keys (do not block startup)
+if "!ADMIN_EMAIL!"=="" echo [WARN] ADMIN_EMAIL is not set in .env - no admin account will be seeded.
+if "!ADMIN_PASSWORD!"=="" echo [WARN] ADMIN_PASSWORD is not set in .env - no admin account will be seeded.
+if "!BREVO_API_KEY!"=="" echo [WARN] BREVO_API_KEY is not set in .env - OTP signup emails will return 503.
+if "!BREVO_SENDER_EMAIL!"=="" echo [WARN] BREVO_SENDER_EMAIL is not set in .env - OTP signup emails will return 503.
+
 :: 3. Database startup (Atlas cloud vs local mongod)
+echo.
 echo [1/4] Checking database...
 echo "!MONGODB_URI!" | findstr /I "mongodb+srv://" >nul
 if not errorlevel 1 (
@@ -153,17 +182,17 @@ if not exist "%ROOT%\frontend\node_modules" (
     echo       node_modules found.
 )
 
-:: 6. Launch Backend & Frontend in separate windows
-echo [4/4] Starting Backend and Frontend...
-start "Krikbuzz Live - Backend" /D "%ROOT%\backend" cmd /k ""%ROOT%\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload"
-start "Krikbuzz Live - Frontend" /D "%ROOT%\frontend" cmd /k "npm run dev"
+:: 6. Launch Backend & Frontend in separate windows (synced to PORT from .env)
+echo [4/4] Starting Backend ^(port !API_PORT!^) and Frontend ^(port 5173^)...
+start "Krikbuzz Live - Backend" /D "%ROOT%\backend" cmd /k ""%ROOT%\.venv\Scripts\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port !API_PORT! --reload"
+start "Krikbuzz Live - Frontend" /D "%ROOT%\frontend" cmd /k "set "VITE_API_PORT=!API_PORT!" && npm run dev"
 
 echo.
 echo ==================================================
 echo   Krikbuzz Live is starting!
 echo   Frontend : http://localhost:5173
-echo   Backend  : http://localhost:8000/api/health
-echo   API Docs : http://localhost:8000/docs
+echo   Backend  : http://127.0.0.1:!API_PORT!/api/health
+echo   API Docs : http://127.0.0.1:!API_PORT!/docs
 echo ==================================================
 echo.
 
